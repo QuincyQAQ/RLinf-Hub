@@ -77,7 +77,7 @@ RLinf-Hub/
 
 | 作品 | 论文 / 上游仓库 | 贡献者 | RLinf 版本 | 简介 |
 |---|---|---|---|---|
-| *欢迎贡献* | 见 [Issue #1943](https://github.com/RLinf/RLinf/issues/1943) | — | — | Flow/diffusion RL、离线到在线 VLA RL、人形控制 RL、agentic RL |
+| [Dr. GRPO](algorithms/dr_grpo/README.zh-CN.md) | [论文与代码](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | 单轮 FSDP 配置；已验证 A40 训练与 checkpoint 恢复 |
 
 ### 模型（[`models/`](models/)）
 

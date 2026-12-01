@@ -77,7 +77,7 @@ Each entry is self-contained inside `<category>/<project_name>/`:
 
 | Work | Paper / Upstream | Contributor | RLinf Version | Summary |
 |---|---|---|---|---|
-| *Open for contributions* | See [Issue #1943](https://github.com/RLinf/RLinf/issues/1943) | — | — | Flow/diffusion RL, offline-to-online VLA RL, humanoid RL, agentic RL |
+| [RLOO](algorithms/rloo/) | [Paper](https://aclanthology.org/2024.acl-long.662/) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | On-policy leave-one-out sequence objective and FSDP recipe |
 
 ### Models ([`models/`](models/))
 

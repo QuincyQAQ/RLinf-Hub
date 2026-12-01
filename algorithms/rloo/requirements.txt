@@ -1,0 +1,2 @@
+# Tested with RLinf 0.4.0 at c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf.
+# Install RLinf first; this extension adds no runtime dependencies.

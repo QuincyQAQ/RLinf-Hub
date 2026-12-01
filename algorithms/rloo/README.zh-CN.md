@@ -1,0 +1,116 @@
+# RLOO（RLinf 接入）
+
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+本目录提供序列级 REINFORCE Leave-One-Out（RLOO）的单轮数学推理训练实现，使用 RLinf `0.4.0`，commit 为 `c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf`。扩展通过 `RLINF_EXT_MODULE` 注册 `adv_type: rloo` 和 `loss_type: rloo`。
+
+## 支持范围
+
+同一道题采样多个回答，每个回答用其他回答的平均奖励作基线。损失先求和每个回答有效 token 的对数概率，再按留一法优势加权，最后对回答取平均。估计器对应 [Ahmadian 等人的 ACL 2024 论文第 2.3 节](https://aclanthology.org/2024.acl-long.662/)；本配置使用数学验证奖励，KL 系数为零。
+
+每批新采样只做一次优化器更新，采样温度为 1，不强制最短回答长度，关闭 advantage 二次归一化和 PPO 比率裁剪。配置支持单节点共卡 FSDP 和补齐后的稠密张量；多轮 agent、重放、多 minibatch 更新、KL／熵正则、Megatron 和变长打包不在支持范围内。采样、模型更新、奖励和 checkpoint 复用指定版本的 RLinf；SGLang `0.5.4` 使用对应版本的权重／KV 卸载适配。随附训练入口包含此版本 RLinf 分发自定义推理优势所需的 actor 衔接。
+
+## 安装
+
+使用已安装 CUDA 12.8、C/C++ 编译工具链、CMake、Git 和 curl 的 x86-64 Linux 主机。从 RLinf-Hub 根目录开始，将 `RLINF_REPO` 设为 RLinf 源码目录，再安装 agentic 环境与 RLinf 包。`--no-root` 跳过系统软件安装；本配置使用 FSDP，`TEST_BUILD=1` 跳过 Megatron 专用的原生扩展编译。
+
+```bash
+RLINF_HUB_ROOT=$PWD
+cd "$RLINF_REPO"
+git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf
+TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+  --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
+source .venv/bin/activate
+```
+
+安装过程会报告旧版引擎的依赖声明冲突。RLinf 已在[固定版本配方](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt)中说明 FlashInfer/FFI 的版本覆盖。
+
+后续命令都在 RLinf-Hub 根目录执行。先安装扩展依赖，再设置各进程的注册入口。
+
+```bash
+cd "$RLINF_HUB_ROOT"
+python -m pip install -r algorithms/rloo/requirements.txt
+export PYTHONPATH="$PWD/algorithms/rloo${PYTHONPATH:+:$PYTHONPATH}"
+export RLINF_EXT_MODULE=rloo
+python -c "from rloo import register; register(); print('rloo registered')"
+```
+
+预期输出为 `rloo registered`。扩展新增优势和损失条目，保留原有算法条目。
+
+## 下载资产
+
+将指定版本的公开模型和数据集下载到 Git 忽略的 `outputs/` 目录。
+
+```bash
+mkdir -p outputs/rloo_assets
+hf download Qwen/Qwen2.5-Math-1.5B \
+  --revision 4a83ca6e4526a4f2da3aa259ec36c259f66b2ab2 \
+  --local-dir outputs/rloo_assets/model
+hf download --repo-type dataset inclusionAI/AReaL-boba-Data \
+  AReaL-boba-106k.jsonl --revision 1799c00be3f1216ab55a5cae3562d654dbfd7d82 \
+  --local-dir outputs/rloo_assets/data
+export RLOO_MODEL_PATH="$PWD/outputs/rloo_assets/model"
+export RLOO_TRAIN_DATA="$PWD/outputs/rloo_assets/data/AReaL-boba-106k.jsonl"
+```
+
+## 运行训练
+
+申请 GPU 前，先检查展开后的配置。
+
+```bash
+python -m rloo.train --cfg job --resolve
+```
+
+预期输出包含 `adv_type: rloo`、`loss_type: rloo`、`n_minibatches: 1` 和 `save_full_model_weights: false`。
+
+取得单 GPU allocation 后，运行两步训练。资源至少包含 4 个 CPU 核和 64 GB 内存。启动器创建私有 Ray head，将其地址传给训练与 SGLang 子进程；保留调度器设置的 `CUDA_VISIBLE_DEVICES`。
+
+```bash
+export RLOO_OUTPUT_DIR="$PWD/outputs/rloo"
+python -m rloo.launch
+```
+
+配置使用数据集前 256 行，每次采样 8 道题、每题 4 个回答。actor 和数据种子为 `1234`，rollout 种子为 `340771286`，学习率为 `1e-6`。prompt 上限为 512 token，回答容量为 1,024 token。
+
+预期完成信号是 `Step limit given by max_steps=2 reached. Stopping run`。输出中应包含 `rloo-qwen2.5-math-1.5b/checkpoints/global_step_2/actor/` 和 `data/data.pt`。
+
+在独立进程中恢复已保存的状态，再训练一步。`runner.max_steps` 包含恢复前已完成的两步，表示累计更新次数。
+
+```bash
+python -m rloo.launch runner.max_steps=3 \
+  "runner.resume_dir=$RLOO_OUTPUT_DIR/rloo-qwen2.5-math-1.5b/checkpoints/global_step_2"
+```
+
+预期输出包含 `Setting global step to 2`、第 3 步完成信号和 `global_step_3/` checkpoint。checkpoint 使用 RLinf 的分布式格式，关闭额外的独立全量模型导出。
+
+## 验证
+
+在 Hub 根目录运行离线目标函数、梯度、注册、actor 衔接与配置检查。
+
+```bash
+python -m pip install pytest
+python -m pytest -q algorithms/rloo/tests/test_rloo.py
+python algorithms/rloo/tests/ray_smoke.py
+```
+
+CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯度，并覆盖空回答、非有限 padding、等大小 microbatch／rank 平均，以及多次更新或改变采样分布等不支持的配置。Ray 检查预期输出两个不同的 worker 进程 ID 和 `RLOO_RAY_OK`。
+
+取得 GPU allocation 后，可运行 CUDA 数值检查。
+
+```bash
+RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
+```
+
+本次独立复现使用新建的 Python `3.11.14` 环境和单张 NVIDIA H100（80 GB 显存），环境为 PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。使用已校验的公开模型、数据与安装包缓存，并通过公开 PyPI 镜像下载依赖。两阶段训练均从 `python -m rloo.launch` 启动，使用上文固定版本的模型、数据集和配置。
+
+| 检查项 | 实测结果 |
+|---|---|
+| 离线 CPU 测试 | `44 passed, 1 skipped`，跳过可选 CUDA 测试 |
+| CPU Ray 注册 | 两个不同的 worker；输出 `RLOO_RAY_OK` |
+| CUDA 目标函数测试 | `1 passed, 44 deselected` |
+| GPU 初始训练 | 完成 2 次优化器更新，保存 `global_step_2` |
+| checkpoint 恢复 | 从第 2 步恢复并完成第 3 次更新；338 个 Adam 步数计数器与数据批次计数均从 2 推进到 3 |
+| 保存的模型 | 恢复后 339 个张量全部为有限值，且均发生更新 |
+| rollout 种子 | 两阶段 SGLang 引擎的实际种子均为 `340771286` |
+
+公开的 Ray、CUDA、初始训练和恢复训练命令均正常退出，保存的 checkpoint 验证通过。此前 A40（48 GB）也完成过相同默认配置的两步训练与恢复。任务表现对比和论文规模的 RLHF 复现仍待验证。

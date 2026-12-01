@@ -77,7 +77,7 @@ RLinf-Hub/
 
 | 作品 | 论文 / 上游仓库 | 贡献者 | RLinf 版本 | 简介 |
 |---|---|---|---|---|
-| *欢迎贡献* | 见 [Issue #1943](https://github.com/RLinf/RLinf/issues/1943) | — | — | Flow/diffusion RL、离线到在线 VLA RL、人形控制 RL、agentic RL |
+| [RLOO](algorithms/rloo/README.zh-CN.md) | [论文](https://aclanthology.org/2024.acl-long.662/) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | 留一法序列目标与 on-policy FSDP 配置 |
 
 ### 模型（[`models/`](models/)）
 

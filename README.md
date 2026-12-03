@@ -77,7 +77,7 @@ Each entry is self-contained inside `<category>/<project_name>/`:
 
 | Work | Paper / Upstream | Contributor | RLinf Version | Summary |
 |---|---|---|---|---|
-| [Dr. GRPO](algorithms/dr_grpo/) | [Paper and code](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | Single-turn FSDP recipe; A40 training and checkpoint resume verified |
+| [Dr. GRPO](algorithms/dr_grpo/) | [understand-r1-zero](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | Single-turn math FSDP smoke recipe; A40 training and checkpoint resume verified |
 
 ### Models ([`models/`](models/))
 

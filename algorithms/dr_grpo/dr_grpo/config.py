@@ -16,6 +16,8 @@
 
 from omegaconf import DictConfig, OmegaConf
 
+_MISSING = object()
+
 
 def validate_config(cfg: DictConfig) -> None:
     """Reject settings that alter Dr. GRPO normalization or worker semantics."""
@@ -40,7 +42,9 @@ def validate_config(cfg: DictConfig) -> None:
         "cluster.num_nodes": 1,
     }
     for path, expected in required.items():
-        actual = OmegaConf.select(cfg, path, default=expected)
+        actual = OmegaConf.select(cfg, path, default=_MISSING)
+        if actual is _MISSING:
+            raise ValueError(f"Missing required setting {path}; expected {expected!r}.")
         if actual != expected:
             raise ValueError(f"Expected {path}={expected!r}, got {actual!r}.")
     if OmegaConf.select(

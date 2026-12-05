@@ -16,6 +16,8 @@
 
 from omegaconf import DictConfig, OmegaConf
 
+_MISSING = object()
+
 
 def validate_config(cfg: DictConfig) -> None:
     """Require fresh on-policy batches and one full-batch optimizer update."""
@@ -47,7 +49,9 @@ def validate_config(cfg: DictConfig) -> None:
         "algorithm.sampling_params.repetition_penalty": 1.0,
     }
     for path, expected in required.items():
-        actual = OmegaConf.select(cfg, path, default=expected)
+        actual = OmegaConf.select(cfg, path, default=_MISSING)
+        if actual is _MISSING:
+            raise ValueError(f"Missing required setting: {path}.")
         if actual != expected:
             raise ValueError(f"Expected {path}={expected!r}, got {actual!r}.")
     if OmegaConf.select(

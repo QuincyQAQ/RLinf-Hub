@@ -17,8 +17,8 @@
 from importlib.metadata import version
 
 
-class SGLang054MemoryTags:
-    """Keep CUDA graphs resident; 0.5.4 offloads only weights and KV cache."""
+class SGLangSeedMixin:
+    """Forward the configured rollout seed to every SGLang worker version."""
 
     def _build_server_args(self):
         args = super()._build_server_args()
@@ -27,6 +27,10 @@ class SGLang054MemoryTags:
             args["random_seed"] = int(seed)
         self.log_info(f"RLOO_EFFECTIVE_ROLLOUT_SEED={args['random_seed']}")
         return args
+
+
+class SGLang054MemoryTags:
+    """Keep CUDA graphs resident; 0.5.4 offloads only weights and KV cache."""
 
     async def offload_engine(self):
         if not self._is_model_instance_entry:
@@ -41,14 +45,20 @@ class SGLang054MemoryTags:
 
 
 def get_rollout_worker(cfg):
-    """Reuse the core worker, adapting only the pinned old engine's tags."""
+    """Forward SGLang seeds and adapt the pinned old engine's memory tags."""
     from rlinf.workers.rollout.utils import get_rollout_backend_worker
 
     worker_cls = get_rollout_backend_worker(cfg)
-    if cfg.rollout.rollout_backend != "sglang" or version("sglang") != "0.5.4":
+    if cfg.rollout.rollout_backend != "sglang":
         return worker_cls
 
-    class SGLang054Worker(SGLang054MemoryTags, worker_cls):
+    class SeededSGLangWorker(SGLangSeedMixin, worker_cls):
+        pass
+
+    if version("sglang") != "0.5.4":
+        return SeededSGLangWorker
+
+    class SGLang054Worker(SGLang054MemoryTags, SeededSGLangWorker):
         pass
 
     return SGLang054Worker

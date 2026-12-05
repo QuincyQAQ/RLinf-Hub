@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
-from omegaconf import OmegaConf
+from omegaconf import OmegaConf, open_dict
 from rlinf.algorithms.registry import get_adv_and_returns, get_policy_loss, policy_loss
 from rloo import register
 from rloo.config import validate_config
@@ -241,6 +241,23 @@ def test_incompatible_training_configs_fail_before_workers(path: str, value) -> 
         validate_config(cfg)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "algorithm.clip_ratio_c",
+        "algorithm.normalize_advantages",
+        "algorithm.n_minibatches",
+    ],
+)
+def test_missing_required_settings_fail_before_workers(path: str) -> None:
+    cfg = load_config()
+    parent, key = path.rsplit(".", 1)
+    with open_dict(cfg):
+        del OmegaConf.select(cfg, parent)[key]
+    with pytest.raises(ValueError, match=path):
+        validate_config(cfg)
+
+
 @pytest.mark.parametrize("sampling", [{}, {"do_sample": False}, {"temperature": 0.7}])
 def test_rollout_sampling_override_fails_before_workers(sampling) -> None:
     cfg = load_config()
@@ -338,9 +355,12 @@ def test_launcher_resolves_config_without_loading_model(
     assert cfg.actor.fsdp_config.save_full_model_weights is False
 
 
-def test_actor_hook_uses_real_registry_and_inherited_mask_slice() -> None:
+def test_actor_hook_uses_real_registry_and_inherited_mask_slice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from rloo.actor import RLOOFSDPActor
 
+    monkeypatch.setattr("rloo.actor.Worker.torch_device_type", "cpu")
     # Initialize only the state this hook owns; model and process-group setup need a GPU.
     actor = RLOOFSDPActor.__new__(RLOOFSDPActor)
     actor.cfg = OmegaConf.create({"algorithm": {"group_size": 2}})
@@ -350,6 +370,7 @@ def test_actor_hook_uses_real_registry_and_inherited_mask_slice() -> None:
         "response_mask": torch.tensor([[False, True, True, True]] * 4),
     }
     result = actor.compute_advantages_and_returns(batch)
+    assert result["advantages"].device.type == "cpu"
     expected = torch.tensor([[-2.0] * 3, [2.0] * 3, [-4.0] * 3, [4.0] * 3])
     torch.testing.assert_close(result["advantages"], expected)
     existing = result["advantages"]
@@ -392,13 +413,13 @@ def test_sglang_054_two_tag_protocol_survives_repeated_weight_sync() -> None:
 
 
 def test_configured_rollout_seed_reaches_engine_args() -> None:
-    from rloo.rollout import SGLang054MemoryTags
+    from rloo.rollout import SGLangSeedMixin
 
     class CoreArgs:
         def _build_server_args(self):
             return {"random_seed": 7, "tp_size": 1}
 
-    class Worker(SGLang054MemoryTags, CoreArgs):
+    class Worker(SGLangSeedMixin, CoreArgs):
         _cfg_rollout = OmegaConf.create({"sglang": {"random_seed": 340771286}})
 
         def log_info(self, message):
@@ -407,6 +428,60 @@ def test_configured_rollout_seed_reaches_engine_args() -> None:
     worker = Worker()
     assert worker._build_server_args() == {"random_seed": 340771286, "tp_size": 1}
     assert worker.seed_log == "RLOO_EFFECTIVE_ROLLOUT_SEED=340771286"
+
+
+@pytest.mark.parametrize("sglang_version", ["0.5.4", "0.5.5"])
+@pytest.mark.parametrize("seed", [340771286, None])
+def test_rollout_factory_forwards_seed_across_sglang_versions(
+    monkeypatch: pytest.MonkeyPatch, sglang_version: str, seed: int | None
+) -> None:
+    from rloo import rollout
+
+    class CoreWorker:
+        def _build_server_args(self):
+            return {"random_seed": 7, "tp_size": 1}
+
+        def log_info(self, message):
+            self.seed_log = message
+
+        async def offload_engine(self):
+            pass
+
+    monkeypatch.setattr(
+        "rlinf.workers.rollout.utils.get_rollout_backend_worker", lambda _: CoreWorker
+    )
+    monkeypatch.setattr(rollout, "version", lambda _: sglang_version)
+    cfg = OmegaConf.create(
+        {"rollout": {"rollout_backend": "sglang", "sglang": {"random_seed": seed}}}
+    )
+    worker_cls = rollout.get_rollout_worker(cfg)
+    worker = worker_cls()
+    worker._cfg_rollout = cfg.rollout
+    expected = seed if seed is not None else 7
+    assert worker._build_server_args() == {"random_seed": expected, "tp_size": 1}
+    assert worker.seed_log == f"RLOO_EFFECTIVE_ROLLOUT_SEED={expected}"
+    if sglang_version == "0.5.4":
+        assert issubclass(worker_cls, rollout.SGLang054MemoryTags)
+    else:
+        assert worker_cls.offload_engine is CoreWorker.offload_engine
+
+
+def test_rollout_factory_preserves_other_backends(monkeypatch: pytest.MonkeyPatch):
+    from rloo import rollout
+
+    class CoreWorker:
+        pass
+
+    monkeypatch.setattr(
+        "rlinf.workers.rollout.utils.get_rollout_backend_worker", lambda _: CoreWorker
+    )
+
+    def unexpected_version_lookup(_):
+        raise AssertionError("Other backends must not require SGLang to be installed.")
+
+    monkeypatch.setattr(rollout, "version", unexpected_version_lookup)
+    cfg = OmegaConf.create({"rollout": {"rollout_backend": "vllm"}})
+    assert rollout.get_rollout_worker(cfg) is CoreWorker
 
 
 def test_gpu_objective_matches_cpu_reference_and_updates():

@@ -8,7 +8,7 @@
 
 优势估计只减去同一题目各回答的平均奖励，不除以标准差。策略损失使用 PPO 裁剪，将有效 token 的损失之和除以 `B * L_max`；`B` 是回答数量，`L_max` 是补齐后的固定回答长度。默认配置不设置 `algorithm.clip_log_ratio_min` 和 `algorithm.clip_log_ratio_max`，设置任一参数都会在取指数前额外裁剪对数概率比，从而改变目标函数。公式参照[官方实现](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308)。
 
-- **支持范围**：单节点同卡部署的 FSDP 与定长补齐（padded）张量，每个 actor rank 接收完整的题目分组。
+- **已支持**：单节点同卡部署的 FSDP 与定长补齐（padded）张量，每个 actor rank 接收完整的题目分组。
 - **暂不支持**：多轮 agent、Megatron、分离部署、变长打包、优势白化、KL 惩罚和熵奖励。
 
 请通过 `python -m dr_grpo.train` 启动训练，该入口会自动处理 RLinf `0.4.0` 的自定义优势适配、各版本 SGLang 的 rollout 种子透传，以及 SGLang `0.5.4` 的权重与 KV 缓存卸载兼容。真实模型 GPU 验证仅覆盖 SGLang `0.5.4`。
@@ -155,4 +155,4 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
 
 A40 上的两次 10 步短训中，第 0 步记录的奖励分别为 −0.8125（Dr. GRPO）和 −1.0（GRPO 基线），第 8 步均为 −0.875（退出前日志共记录 9 个标量点，checkpoint 计数确认完成了 10 次更新）。两次运行使用不同的采样种子，仅作独立短测，不构成受控对比；完整逐步日志和第 2→3 步恢复记录归档在 [PR #4](https://github.com/RLinf/RLinf-Hub/pull/4)。
 
-后续代码改动已有离线 CPU 回归测试覆盖，尚未在真实模型上重跑 GPU 训练与恢复。多 rank GPU 执行、断点恢复后与连续采样的一致性，以及受控任务级评测均未验证。
+后续代码改动已有离线 CPU 回归测试覆盖，尚未在真实模型上重跑 GPU 训练与恢复。多 rank GPU 执行、断点恢复后采样结果与未中断运行的一致性，以及受控任务级评测均未验证。

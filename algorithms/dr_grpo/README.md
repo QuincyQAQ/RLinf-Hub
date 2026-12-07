@@ -6,24 +6,22 @@ This extension implements [Dr. GRPO](https://github.com/sail-sg/understand-r1-ze
 
 ## Scope
 
-The estimator subtracts each prompt group's mean reward without standard-deviation normalization. The PPO-clipped policy loss divides the masked token sum by `B * L_max`, where `B` counts completions and `L_max` is the fixed padded response width. The formula follows the [official implementation](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308).
+The estimator subtracts each prompt group's mean reward without standard-deviation normalization. The PPO-clipped policy loss divides the masked token sum by `B * L_max`, where `B` counts completions and `L_max` is the fixed padded response width. The bundled recipe leaves `algorithm.clip_log_ratio_min` and `algorithm.clip_log_ratio_max` unset. Setting either adds a clamp before exponentiating the log ratio and changes the objective. The formula follows the [official implementation](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308).
 
 The recipe supports single-node colocated FSDP with complete prompt groups per actor rank. Multi-turn agents, Megatron, disaggregated placement, variable-length packing, advantage whitening, KL penalties, and entropy bonuses are outside its scope. The supplied actor adapter handles custom reasoning advantages on the pinned RLinf revision. SGLang `0.5.4` uses a two-tag offload adapter; the configured seed is forwarded on all SGLang versions, with real-model validation limited to `0.5.4`.
 
 ## Install
 
-Start in the RLinf-Hub root on x86-64 Linux with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl installed. Replace `<path-to-rlinf>` with your RLinf checkout's absolute path in the commands below. `--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron-specific native build for this FSDP recipe.
+Start in the RLinf-Hub root on x86-64 Linux with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl installed. If you only have the Hub checkout, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` once from its root. For an existing checkout elsewhere, set `RLINF_REPO` to its absolute path. `--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron-specific native build for this FSDP recipe.
 
 ```bash
-export RLINF_REPO="<path-to-rlinf>"
-RLINF_HUB_ROOT=$PWD
-cd "$RLINF_REPO"
-git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf
-TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-  --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
-source .venv/bin/activate
-cd "$RLINF_HUB_ROOT"
-python -m pip install -r algorithms/dr_grpo/requirements.txt
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
+(
+  cd "$RLINF_REPO" &&
+  git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf &&
+  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+    --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
+) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
 ```
 
 ## Shell setup
@@ -31,7 +29,7 @@ python -m pip install -r algorithms/dr_grpo/requirements.txt
 From the Hub root, run this block before the download, training, and verification commands. Repeat it in each fresh terminal or GPU allocation, using the same RLinf checkout path. Preserve the device visibility assigned to your process.
 
 ```bash
-export RLINF_REPO="<path-to-rlinf>"
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 source "$RLINF_REPO/.venv/bin/activate"
 export PYTHONPATH="$PWD/algorithms/dr_grpo${PYTHONPATH:+:$PYTHONPATH}"
 export RLINF_EXT_MODULE=dr_grpo
@@ -118,7 +116,7 @@ After Shell setup, run the offline CPU contract tests from the Hub root.
 python -m pytest -q algorithms/dr_grpo/tests/test_dr_grpo.py
 ```
 
-Expected result: `39 passed, 1 skipped`; the CUDA test is opt-in. Tests cover reference losses and gradients, group centering, masks, microbatch/rank averaging, real registries, the actor adapter, Hydra composition, missing/unsupported settings, and version-specific rollout behavior.
+Expected result: `40 passed, 1 skipped`; the CUDA test is opt-in. Tests cover reference losses and gradients, clipping with nonzero old-policy log probabilities, group centering, masks, microbatch/rank averaging, real registries, the actor adapter, Hydra composition, missing/unsupported settings, and version-specific rollout behavior.
 
 Check extension loading and backward in two CPU Ray processes.
 
@@ -135,13 +133,13 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
   algorithms/dr_grpo/tests/test_dr_grpo.py -k gpu_objective
 ```
 
-Expected result on this test version: `1 passed, 39 deselected`. This check compares loss and gradients with a CPU reference and verifies an optimizer update without loading a language model.
+Expected result on this test version: `1 passed, 40 deselected`. This check compares loss and gradients with a CPU reference and verifies an optimizer update without loading a language model.
 
 ### Verification evidence
 
 | Level | Observed result |
 |---|---|
-| Offline CPU | Review revision: `39 passed, 1 skipped`; CPU/Ray environment: Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1` |
+| Offline CPU | Review revision: `40 passed, 1 skipped`; CPU/Ray environment: Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1` |
 | Ray | Two distinct CPU workers; `DR_GRPO_RAY_OK` |
 | CUDA objective | Historical A40 check: `1 passed, 27 deselected` on an earlier 28-test version; Torch `2.7.1+cu126` |
 | Real-model training | A40 48 GB, Python `3.11.9`, Torch `2.8.0+cu128`, SGLang `0.5.4`: 10 updates; all 339 model tensors finite and changed between steps 5 and 10 |

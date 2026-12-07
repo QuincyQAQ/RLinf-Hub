@@ -41,12 +41,19 @@ def registered() -> None:
     register()
 
 
-def objective(logprobs: torch.Tensor, advantages: torch.Tensor, mask: torch.Tensor):
+def objective(
+    logprobs: torch.Tensor,
+    advantages: torch.Tensor,
+    mask: torch.Tensor,
+    old_logprobs: torch.Tensor | None = None,
+):
     return policy_loss(
         task_type="reasoning",
         loss_type="dr_grpo",
         logprobs=logprobs,
-        old_logprobs=torch.zeros_like(logprobs),
+        old_logprobs=torch.zeros_like(logprobs)
+        if old_logprobs is None
+        else old_logprobs,
         advantages=advantages,
         loss_mask=mask,
         clip_ratio_low=0.2,
@@ -119,6 +126,21 @@ def test_loss_and_gradients_match_scalar_reference(seed: int) -> None:
     expected_grad = torch.autograd.grad(expected, logprobs)[0]
     torch.testing.assert_close(actual_grad, expected_grad)
     assert torch.equal(actual_grad[~mask], torch.zeros_like(actual_grad[~mask]))
+
+
+def test_clipping_uses_old_policy_logprobs() -> None:
+    old_logprobs = torch.tensor([[-1.0, -2.0, -3.0, -4.0], [-2.0, -3.0, -4.0, -1.0]])
+    ratios = torch.tensor([[1.5, 0.5, 1.1, 1.0], [0.5, 1.5, 0.9, 1.0]])
+    logprobs = (old_logprobs + ratios.log()).requires_grad_()
+    advantages = torch.tensor([[1.0] * 4, [-1.0] * 4])
+    mask = torch.tensor([[True, True, True, False]] * 2)
+
+    loss = objective(logprobs, advantages, mask, old_logprobs)
+    # The first token in each row clips at 1.2 or 0.8. Padding still counts in B * L_max.
+    expected_loss = -(1.2 + 0.5 + 1.1 - 0.8 - 1.5 - 0.9) / 8
+    expected_grad = torch.tensor([[0.0, -0.5, -1.1, 0.0], [0.0, 1.5, 0.9, 0.0]]) / 8
+    torch.testing.assert_close(loss, torch.tensor(expected_loss))
+    torch.testing.assert_close(torch.autograd.grad(loss, logprobs)[0], expected_grad)
 
 
 def test_response_lengths_do_not_change_per_token_weight() -> None:

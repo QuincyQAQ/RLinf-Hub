@@ -6,24 +6,22 @@
 
 ## 支持范围
 
-优势估计只减去同一题目各回答的平均奖励，不除以标准差。策略损失使用 PPO 裁剪，将有效 token 的损失之和除以 `B * L_max`；`B` 是回答数量，`L_max` 是补齐后的固定回答宽度。公式参照[官方实现](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308)。
+优势估计只减去同一题目各回答的平均奖励，不除以标准差。策略损失使用 PPO 裁剪，将有效 token 的损失之和除以 `B * L_max`；`B` 是回答数量，`L_max` 是补齐后的固定回答宽度。本配方默认不设置 `algorithm.clip_log_ratio_min` 和 `algorithm.clip_log_ratio_max`。设置任一参数都会在取指数前额外裁剪对数概率比，从而改变目标函数。公式参照[官方实现](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308)。
 
 配置支持单节点、同卡部署的 FSDP，各 actor rank 接收完整的题目分组。多轮 agent、Megatron、分离部署、变长打包、优势白化、KL 惩罚和熵奖励均不在支持范围内。入口自带 actor 适配，处理指定 RLinf 版本的自定义优势计算。SGLang `0.5.4` 使用双标签卸载适配；所有 SGLang 版本都会接收配置中的种子，真实模型验证仅覆盖 `0.5.4`。
 
 ## 安装
 
-从 RLinf-Hub 根目录开始。主机需为 x86-64 Linux，并已安装 CUDA 12.8、C/C++ 工具链、CMake、Git 和 curl。将下方的 `<path-to-rlinf>` 替换为 RLinf checkout 的绝对路径。`--no-root` 跳过系统包安装，由主机提供；`TEST_BUILD=1` 跳过本 FSDP 配置不需要的 Megatron 原生扩展构建。
+从 RLinf-Hub 根目录开始。主机需为 x86-64 Linux，并已安装 CUDA 12.8、C/C++ 工具链、CMake、Git 和 curl。如果目前只有 RLinf-Hub，请先在其根目录运行一次 `git clone https://github.com/RLinf/RLinf.git ../RLinf`。已有其他位置的源码时，将 `RLINF_REPO` 设为其绝对路径。`--no-root` 跳过系统包安装，由主机提供；`TEST_BUILD=1` 跳过本 FSDP 配置不需要的 Megatron 原生扩展构建。
 
 ```bash
-export RLINF_REPO="<path-to-rlinf>"
-RLINF_HUB_ROOT=$PWD
-cd "$RLINF_REPO"
-git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf
-TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-  --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
-source .venv/bin/activate
-cd "$RLINF_HUB_ROOT"
-python -m pip install -r algorithms/dr_grpo/requirements.txt
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
+(
+  cd "$RLINF_REPO" &&
+  git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf &&
+  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+    --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
+) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
 ```
 
 ## 设置终端环境
@@ -31,7 +29,7 @@ python -m pip install -r algorithms/dr_grpo/requirements.txt
 下载、训练和验证前，先在 Hub 根目录执行以下命令。新开终端或申请到 GPU 资源后都需重新执行，使用同一 RLinf 路径。保留进程获分配的设备可见性设置。
 
 ```bash
-export RLINF_REPO="<path-to-rlinf>"
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 source "$RLINF_REPO/.venv/bin/activate"
 export PYTHONPATH="$PWD/algorithms/dr_grpo${PYTHONPATH:+:$PYTHONPATH}"
 export RLINF_EXT_MODULE=dr_grpo
@@ -118,7 +116,7 @@ run_dr_grpo runner.max_steps=11 \
 python -m pytest -q algorithms/dr_grpo/tests/test_dr_grpo.py
 ```
 
-预期结果为 `39 passed, 1 skipped`，CUDA 测试需显式启用。测试覆盖参考损失与梯度、组均值基线、mask、microbatch 与 rank 平均、真实注册接口、actor 适配、Hydra 配置、缺失或不支持的设置，以及不同版本的 rollout 行为。
+预期结果为 `40 passed, 1 skipped`，CUDA 测试需显式启用。测试覆盖参考损失与梯度、旧策略对数概率非零时的裁剪行为、组均值基线、mask、microbatch 与 rank 平均、真实注册接口、actor 适配、Hydra 配置、缺失或不支持的设置，以及不同版本的 rollout 行为。
 
 在两个 CPU Ray 进程中检查扩展加载和反向传播。
 
@@ -135,13 +133,13 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
   algorithms/dr_grpo/tests/test_dr_grpo.py -k gpu_objective
 ```
 
-当前测试版本的预期结果为 `1 passed, 39 deselected`。该测试将损失和梯度与 CPU 参考结果对照，并检查优化器更新，不加载语言模型。
+当前测试版本的预期结果为 `1 passed, 40 deselected`。该测试将损失和梯度与 CPU 参考结果对照，并检查优化器更新，不加载语言模型。
 
 ### 验证记录
 
 | 层级 | 已观察到的结果 |
 |---|---|
-| CPU 离线测试 | 本次修订为 `39 passed, 1 skipped`；CPU/Ray 环境为 Python `3.12.13`、Torch `2.10.0+cu128`（使用 CPU）、Hydra `1.3.8`、Ray `2.60.1` |
+| CPU 离线测试 | 本次修订为 `40 passed, 1 skipped`；CPU/Ray 环境为 Python `3.12.13`、Torch `2.10.0+cu128`（使用 CPU）、Hydra `1.3.8`、Ray `2.60.1` |
 | Ray | 两个不同的 CPU worker；`DR_GRPO_RAY_OK` |
 | CUDA 目标函数 | 历史 A40 检查：`1 passed, 27 deselected`，来自较早的 28 项测试版本；Torch `2.7.1+cu126` |
 | 真实模型训练 | A40 48 GB、Python `3.11.9`、Torch `2.8.0+cu128`、SGLang `0.5.4`：完成 10 次更新；第 5、10 步的 339 个模型张量均有限且发生变化 |

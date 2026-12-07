@@ -30,7 +30,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 )
 ```
 
-`pip` may report dependency conflict warnings for SGLang `0.5.4`; these warnings are expected and safe to ignore for this text-model recipe because RLinf explicitly overrides FlashInfer/FFI in its [pinned requirements file](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt).
+The pinned installer reported three dependency warnings in the tested text-model environment: compressed-tensors requested a newer PyTorch, FlashInfer requested an older FFI, and SGLang requested torchaudio. The GPU checks below ran with the [RLinf engine requirements](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt).
 
 From the same Hub root, install the extension requirements into the new environment.
 
@@ -86,7 +86,7 @@ python -m rloo.launch
 
 The recipe uses the first 256 dataset rows, 8 prompts with 4 completions each, actor/data seed `1234`, rollout seed `340771286`, and learning rate `1e-6`. The prompt limit is 512 tokens and max response length is 1,024 tokens.
 
-Expected completion message: `Step limit given by max_steps=2 reached. Stopping run`. The output directory contains `rloo-qwen2.5-math-1.5b/checkpoints/global_step_2/actor/` and `data/data.pt`.
+Expected completion message: `Step limit given by max_steps=2 reached. Stopping run`. Under `$RLOO_OUTPUT_DIR/rloo-qwen2.5-math-1.5b/checkpoints/global_step_2/`, look for both `actor/` and `data/data.pt`.
 
 Resume the saved state in a separate process and complete one additional update (`runner.max_steps` counts total updates, including the two already saved).
 
@@ -134,13 +134,13 @@ The mean loss gradient across all 16 batches is exactly −0.25 for each estimat
 
 ### H100 reproduction
 
-The table below records a single-GPU reproduction run on one NVIDIA H100 (80 GB GPU memory) in a fresh Python `3.11.14` environment with PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. The table records the GPU-tested source corresponding to `9f22e0e`. Both training phases ran through `python -m rloo.launch` with the pinned model, dataset, and config above.
+The recipe and its separate-process restore ran on one NVIDIA H100 (80 GB) with Python `3.11.14`, PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. Both phases used the launcher, model and dataset above. Training reused the pinned environment. The CPU suite, two-worker Ray check and CUDA objective test also passed in a newly installed environment with the same versions.
 
 | Check | Observed result |
 |---|---|
-| Offline CPU tests | `44 passed, 1 skipped` (optional CUDA test) |
+| Offline CPU tests | `62 passed, 1 skipped` (optional CUDA test) |
 | CPU Ray registration | Two distinct workers; `RLOO_RAY_OK` |
-| CUDA objective test | `1 passed, 44 deselected` |
+| CUDA objective test | `1 passed, 62 deselected` |
 | Fresh GPU training | Completed 2 optimizer updates; saved `global_step_2` |
 | Checkpoint restore | Loaded step 2 and completed update 3; all 338 Adam step counters and data batch counter advanced from 2 to 3 |
 | Saved model | All 339 tensors were finite and changed after the resumed update |

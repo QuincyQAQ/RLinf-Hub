@@ -11,7 +11,7 @@
 - **支持范围**：单节点共卡 FSDP 与定长补齐（padded）张量；每次更新使用一批新采样并保留每道题的整组回答（默认 `max_num_gen_batches=1`、关闭奖励下采样）；采样温度为 `1.0`，不强制最短回答长度，关闭优势白化和 PPO 比率裁剪。
 - **暂不支持**：多轮 agent、经验回放、多 minibatch 更新、KL 和熵正则、Megatron 以及变长打包（dynamic packing）。
 
-采样、模型更新、奖励和 checkpoint 复用指定版本的 RLinf。请通过 `python -m rloo.launch` 启动训练（或用 `python -m rloo.train` 检查配置），它们已内置 RLinf `0.4.0` 所需的自定义优势函数的分发适配、各版本 SGLang 的 rollout 种子透传，以及 SGLang `0.5.4` 的权重与 KV 缓存卸载兼容。
+采样、模型更新、奖励和 checkpoint 均复用 RLinf。用 `python -m rloo.launch` 启动训练，用 `python -m rloo.train` 查看配置。启动器会调用本项目的优势估计函数，将采样种子传给 SGLang，并按 SGLang `0.5.4` 的接口卸载权重和 KV 缓存。
 
 ## 安装
 
@@ -30,7 +30,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 )
 ```
 
-安装过程可能会提示 SGLang `0.5.4` 的依赖冲突警告，这属于预期现象，在本文本模型配置下可忽略——RLinf 已在[固定版本依赖文件](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt)中显式覆盖了 FlashInfer/FFI 版本。
+实测安装时出现三项依赖提示：compressed-tensors 要求更高版本的 PyTorch，FlashInfer 要求较早版本的 FFI，SGLang 声明依赖 torchaudio。下文的 GPU 验证使用 [RLinf 指定的引擎依赖](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt)。
 
 继续在 RLinf-Hub 根目录，用刚安装的环境安装扩展依赖。
 
@@ -86,7 +86,7 @@ python -m rloo.launch
 
 配置使用数据集前 256 行，每次采样 8 道题、每题 4 个回答。actor 和数据种子为 `1234`，rollout 种子为 `340771286`，学习率为 `1e-6`。prompt 上限为 512 token，回答长度上限为 1,024 token。
 
-预期完成信号是 `Step limit given by max_steps=2 reached. Stopping run`。输出中应包含 `rloo-qwen2.5-math-1.5b/checkpoints/global_step_2/actor/` 和 `data/data.pt`。
+预期完成信号为 `Step limit given by max_steps=2 reached. Stopping run`。在 `$RLOO_OUTPUT_DIR/rloo-qwen2.5-math-1.5b/checkpoints/global_step_2/` 下可找到 `actor/` 和 `data/data.pt`。
 
 在独立进程中恢复已保存的状态，再训练一步（`runner.max_steps` 包含恢复前已完成的两步，表示累计更新次数）。
 
@@ -134,13 +134,13 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 
 ### H100 复现记录
 
-下表记录了单张 NVIDIA H100（80 GB 显存）上的训练和恢复结果，环境为新建的 Python `3.11.14`、PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。表中结果对应 GPU 实测源码版本 `9f22e0e`。两阶段训练均通过 `python -m rloo.launch` 启动，使用上文固定版本的模型、数据集和配置。
+在单张 NVIDIA H100（80 GB）上运行上述配置，再启动独立进程从断点恢复。两个阶段均使用上文的启动命令、模型和数据集，沿用前次从零安装的 Python `3.11.14` 环境，PyTorch、SGLang 和 Transformers 版本分别为 `2.8.0`、`0.5.4` 和 `4.57.1`。另在从零安装的同版本环境中重跑了 CPU 测试、双进程 Ray 检查和 CUDA 目标函数测试，三项均通过。
 
 | 检查项 | 实测结果 |
 |---|---|
-| 离线 CPU 测试 | `44 passed, 1 skipped`（跳过可选 CUDA 测试） |
+| 离线 CPU 测试 | `62 passed, 1 skipped`（跳过可选 CUDA 测试） |
 | CPU Ray 注册 | 两个不同的 worker；输出 `RLOO_RAY_OK` |
-| CUDA 目标函数测试 | `1 passed, 44 deselected` |
+| CUDA 目标函数测试 | `1 passed, 62 deselected` |
 | GPU 初始训练 | 完成 2 次优化器更新，保存 `global_step_2` |
 | checkpoint 恢复 | 从第 2 步恢复并完成第 3 次更新；全部 338 个 Adam 步数计数器与数据批次计数均从 2 推进到 3 |
 | 保存的模型 | 恢复后全部 339 个模型参数张量均无 NaN/Inf 且全部更新 |

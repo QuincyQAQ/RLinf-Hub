@@ -39,7 +39,8 @@ algorithm:
   recompute_logprobs: true
   shuffle_rollout: false
   loss_type: rloo
-  loss_agg_func: token-mean
+  # FSDP initializes this reducer. The RLOO loss computes its own sequence mean.
+  loss_agg_func: seq-mean-token-sum
   kl_beta: 0.0
   kl_penalty_type: low_var_kl
   ratio_clip_eps: 0.2

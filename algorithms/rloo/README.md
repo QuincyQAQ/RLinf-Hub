@@ -134,7 +134,7 @@ The mean loss gradient across all 16 batches is exactly −0.25 for each estimat
 
 ### H100 reproduction
 
-The table below records a single-GPU reproduction run on one NVIDIA H100 (80 GB GPU memory) in a fresh Python `3.11.14` environment with PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. This GPU run predates the latest offline CPU unit tests added afterward (hence 44 offline tests in the table instead of 62). Both training phases ran through `python -m rloo.launch` with the pinned model, dataset, and config above.
+The table below records a single-GPU reproduction run on one NVIDIA H100 (80 GB GPU memory) in a fresh Python `3.11.14` environment with PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. The table records the GPU-tested source corresponding to `9f22e0e`. Both training phases ran through `python -m rloo.launch` with the pinned model, dataset, and config above.
 
 | Check | Observed result |
 |---|---|

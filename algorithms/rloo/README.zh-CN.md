@@ -8,10 +8,10 @@
 
 同一道题采样多个回答，每个回答用其他回答的平均奖励作基线。损失先对每个回答中有效 token 的对数概率求和，再按留一法优势加权，最后对回答取平均。估计器对应 [Ahmadian 等人的 ACL 2024 论文第 2.3 节](https://aclanthology.org/2024.acl-long.662/)；本配置使用数学验证奖励，KL 系数为零。
 
-- **支持范围**：单节点共卡 FSDP 与定长补齐（padded）张量；每次更新使用一批新采样并保留每道题的整组回答（默认 `max_num_gen_batches=1`、关闭奖励下采样）；采样温度为 `1.0`，不强制最短回答长度，关闭优势二次归一化和 PPO 比率裁剪。
+- **支持范围**：单节点共卡 FSDP 与定长补齐（padded）张量；每次更新使用一批新采样并保留每道题的整组回答（默认 `max_num_gen_batches=1`、关闭奖励下采样）；采样温度为 `1.0`，不强制最短回答长度，关闭优势白化和 PPO 比率裁剪。
 - **暂不支持**：多轮 agent、经验回放、多 minibatch 更新、KL 和熵正则、Megatron 以及变长打包（dynamic packing）。
 
-采样、模型更新、奖励和 checkpoint 复用指定版本的 RLinf。请通过 `python -m rloo.launch` 启动训练（或用 `python -m rloo.train` 检查配置），它们已内置 RLinf `0.4.0` 所需的自定义推理优势适配、各版本 SGLang 的 rollout 种子透传，以及 SGLang `0.5.4` 的权重与 KV 缓存卸载兼容。
+采样、模型更新、奖励和 checkpoint 复用指定版本的 RLinf。请通过 `python -m rloo.launch` 启动训练（或用 `python -m rloo.train` 检查配置），它们已内置 RLinf `0.4.0` 所需的自定义优势函数的分发适配、各版本 SGLang 的 rollout 种子透传，以及 SGLang `0.5.4` 的权重与 KV 缓存卸载兼容。
 
 ## 安装
 
@@ -134,7 +134,7 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 
 ### H100 复现记录
 
-下表记录了单张 NVIDIA H100（80 GB 显存）上的完整复现结果，环境为新建的 Python `3.11.14`、PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。该次实测早于后续新增的离线 CPU 单测，因此表中离线测试数为 44 而非 62。两阶段训练均通过 `python -m rloo.launch` 启动，使用上文固定版本的模型、数据集和配置。
+下表记录了单张 NVIDIA H100（80 GB 显存）上的训练和恢复结果，环境为新建的 Python `3.11.14`、PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。表中结果对应 GPU 实测源码版本 `9f22e0e`。两阶段训练均通过 `python -m rloo.launch` 启动，使用上文固定版本的模型、数据集和配置。
 
 | 检查项 | 实测结果 |
 |---|---|

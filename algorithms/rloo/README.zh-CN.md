@@ -102,7 +102,7 @@ python -m pytest -q algorithms/rloo/tests/test_rloo.py
 python algorithms/rloo/tests/ray_smoke.py
 ```
 
-加入下方二元策略对照后，CPU 测试预期为 `62 passed, 1 skipped`。提交 `c359070` 的实测结果为 `61 passed, 1 skipped`。CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯度，并覆盖空回答、非有限 padding、等大小 microbatch／rank 平均，以及多次更新或改变采样分布等不支持的配置。Ray 检查预期输出两个不同的 worker 进程 ID 和 `RLOO_RAY_OK`。
+在 `a07ae84` 上运行包含下方二元策略对照的 CPU 测试，结果为 `62 passed, 1 skipped`。提交 `c359070` 的实测结果为 `61 passed, 1 skipped`。CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯度，并覆盖空回答、非有限 padding、等大小 microbatch／rank 平均，以及多次更新或改变采样分布等不支持的配置。Ray 检查预期输出两个不同的 worker 进程 ID 和 `RLOO_RAY_OK`。
 
 在 GPU 终端中可运行 CUDA 数值检查。
 
@@ -125,7 +125,7 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 | RLOO | −0.250000 | 0.010417 |
 | 普通 REINFORCE | −0.250000 | 0.015625 |
 
-两种方法都得到精确的损失梯度 −0.25。表中的方差差异只适用于这个二元策略。语言模型配方按[维护者确认的接入范围](https://github.com/RLinf/RLinf/issues/1943#issuecomment-7312789069)验证了短训和断点恢复。
+对全部 16 个批次取平均后，两种方法的损失梯度都精确等于 −0.25。表中的方差差异只适用于这个二元策略。此次未在留出的数学题上测量模型答对率。语言模型配方按[维护者确认的接入范围](https://github.com/RLinf/RLinf/issues/1943#issuecomment-7312789069)验证了短训和断点恢复。
 
 ### H100 复现记录（`9f22e0e`）
 

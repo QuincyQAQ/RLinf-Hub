@@ -146,4 +146,10 @@ The recipe and its separate-process restore ran on one NVIDIA H100 (80 GB) with 
 | Saved model | All 339 tensors were finite and changed after the resumed update |
 | Rollout seed | Actual SGLang engine seed was `340771286` in both phases |
 
+After recovery, check both saved states on CPU from the Hub root.
+
+```bash
+python algorithms/rloo/tests/verify_checkpoints.py "$RLOO_OUTPUT_DIR/rloo-qwen2.5-math-1.5b" --steps 2 3
+```
+
 An earlier A40 (48 GB) run also completed the same two-update training and step-3 checkpoint recovery. Held-out math evaluation, task-performance comparisons, and paper-scale RLHF reproduction remain unverified.

@@ -146,4 +146,10 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 | 保存的模型 | 恢复后全部 339 个模型参数张量均无 NaN/Inf 且全部更新 |
 | rollout 种子 | 恢复前后两个阶段的 SGLang 引擎实际种子均为 `340771286` |
 
+恢复完成后，在 Hub 根目录用 CPU 核对前后两个断点。
+
+```bash
+python algorithms/rloo/tests/verify_checkpoints.py "$RLOO_OUTPUT_DIR/rloo-qwen2.5-math-1.5b" --steps 2 3
+```
+
 此前 A40（48 GB）也完成过相同默认配置的两步训练与第 3 步恢复。评测集数学准确率、任务表现对比和论文规模的 RLHF 复现均未验证。

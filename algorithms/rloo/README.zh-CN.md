@@ -102,7 +102,7 @@ python -m pytest -q algorithms/rloo/tests/test_rloo.py
 python algorithms/rloo/tests/ray_smoke.py
 ```
 
-CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯度，并覆盖空回答、非有限 padding、等大小 microbatch／rank 平均，以及多次更新或改变采样分布等不支持的配置。Ray 检查预期输出两个不同的 worker 进程 ID 和 `RLOO_RAY_OK`。
+加入下方二元策略对照后，CPU 测试预期为 `62 passed, 1 skipped`。提交 `c359070` 的实测结果为 `61 passed, 1 skipped`。CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯度，并覆盖空回答、非有限 padding、等大小 microbatch／rank 平均，以及多次更新或改变采样分布等不支持的配置。Ray 检查预期输出两个不同的 worker 进程 ID 和 `RLOO_RAY_OK`。
 
 在 GPU 终端中可运行 CUDA 数值检查。
 
@@ -110,7 +110,22 @@ CPU 测试对照逐样本参考公式验证留一法基线、序列损失和梯�
 RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
 ```
 
-当前 CPU 测试预期为 `61 passed, 1 skipped`。`73fac03` 的实测结果为 `52 passed, 1 skipped`。配置测试覆盖省略设置、显式默认值、参数类型错误、额外生成批次和奖励下采样。
+按当前测试版本，单独运行该 CUDA 用例的预期输出为 `1 passed, 62 deselected`。
+
+### 在 CPU 上与普通 REINFORCE 对照
+
+策略以相同概率选择动作 0 或 1，奖励等于动作值。每组独立采样 4 次，测试枚举全部 16 种有序结果，测量损失对策略 logit 的梯度。普通 REINFORCE 直接用原始奖励计算梯度，不减去基线。
+
+```bash
+python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gradient_against_reinforce
+```
+
+| 估计方法 | 损失梯度均值 | 总体方差 |
+|---|---:|---:|
+| RLOO | −0.250000 | 0.010417 |
+| 普通 REINFORCE | −0.250000 | 0.015625 |
+
+两种方法都得到精确的损失梯度 −0.25。表中的方差差异只适用于这个二元策略。语言模型配方按[维护者确认的接入范围](https://github.com/RLinf/RLinf/issues/1943#issuecomment-7312789069)验证了短训和断点恢复。
 
 ### H100 复现记录（`9f22e0e`）
 

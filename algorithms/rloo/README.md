@@ -100,7 +100,7 @@ python -m pytest -q algorithms/rloo/tests/test_rloo.py
 python algorithms/rloo/tests/ray_smoke.py
 ```
 
-The CPU suite covers scalar leave-one-out references, sequence loss and gradients, empty responses, nonfinite padding, equal microbatch/rank averaging, and rejection of multiple updates or altered sampling distributions. The Ray check expects two distinct worker process IDs and `RLOO_RAY_OK`.
+Expected CPU result with the binary-policy comparison below: `62 passed, 1 skipped`. Commit `c359070` recorded `61 passed, 1 skipped`. The CPU suite covers scalar leave-one-out references, sequence loss and gradients, empty responses, nonfinite padding, equal microbatch/rank averaging, and rejection of multiple updates or altered sampling distributions. The Ray check expects two distinct worker process IDs and `RLOO_RAY_OK`.
 
 Run the optional CUDA numerical check inside a GPU allocation.
 
@@ -108,7 +108,22 @@ Run the optional CUDA numerical check inside a GPU allocation.
 RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
 ```
 
-Expected result: `61 passed, 1 skipped` on CPU. At `73fac03`, the result was `52 passed, 1 skipped`. The configuration tests cover missing and explicit defaults, invalid override types, extra generation batches and reward down-sampling.
+The selected CUDA test is expected to report `1 passed, 62 deselected` on this test version.
+
+### CPU comparison with plain REINFORCE
+
+This check uses a binary policy with equal probabilities for actions 0 and 1. The reward equals the action. It enumerates all 16 ordered batches of four independent answers and measures the loss gradient with respect to the policy logit. Plain REINFORCE uses the raw reward with no baseline.
+
+```bash
+python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gradient_against_reinforce
+```
+
+| Estimator | Mean loss gradient | Population variance |
+|---|---:|---:|
+| RLOO | −0.250000 | 0.010417 |
+| Plain REINFORCE | −0.250000 | 0.015625 |
+
+Both recover the exact loss gradient of −0.25. The variance difference applies to this binary policy. For the language-model recipe, the [agreed integration scope](https://github.com/RLinf/RLinf/issues/1943#issuecomment-7312789069) covers short training and checkpoint recovery.
 
 ### H100 reproduction at `9f22e0e`
 

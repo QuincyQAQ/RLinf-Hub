@@ -18,6 +18,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,38 @@ def test_leave_one_out_matches_excluding_each_sample(group):
     expected[~mask] = 0
     torch.testing.assert_close(actual, expected)
     assert not actual.requires_grad and returns is None
+
+
+def test_binary_policy_gradient_against_reinforce():
+    """Enumerate all four-sample batches for a fair binary policy with reward = action."""
+    logit = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+    policy = torch.distributions.Bernoulli(logits=logit)
+    mask = torch.ones(4, 1, dtype=torch.bool)
+    rloo_gradients, reinforce_gradients = [], []
+    for batch in product((0.0, 1.0), repeat=4):
+        actions = logit.new_tensor(batch)
+        logprobs = policy.log_prob(actions)
+        advantages, _ = compute_advantages(actions, mask.T, group_size=4)
+        rloo_loss = objective(logprobs[:, None], advantages.T, mask)
+        reinforce_loss = -(logprobs * actions).mean()
+        rloo_gradients.append(
+            torch.autograd.grad(rloo_loss, logit, retain_graph=True)[0]
+        )
+        reinforce_gradients.append(torch.autograd.grad(reinforce_loss, logit)[0])
+
+    # Each batch has probability 1/16. The exact loss gradient is -p * (1 - p).
+    for name, gradients, variance in (
+        ("RLOO", rloo_gradients, 1 / 96),
+        ("REINFORCE", reinforce_gradients, 1 / 64),
+    ):
+        values = torch.stack(gradients)
+        mean = values.mean()
+        population_variance = values.var(unbiased=False)
+        torch.testing.assert_close(mean, logit.new_tensor(-0.25))
+        torch.testing.assert_close(population_variance, logit.new_tensor(variance))
+        print(
+            f"{name}: mean={mean.item():.6f} variance={population_variance.item():.6f}"
+        )
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2])

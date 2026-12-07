@@ -144,15 +144,43 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
 
 ### 验证记录
 
-| 层级 | 验证结果 |
+在单张 H100（80 GB）上使用上文固定版本的 Qwen2.5-Math-1.5B 完成验证。环境为 Python `3.11.14`、PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。
+
+| 检查项 | 结果 |
 |---|---|
-| CPU 离线测试 | `40 passed, 1 skipped`（Python `3.12.13`、Torch `2.10.0+cu128` CPU 模式、Hydra `1.3.8`、Ray `2.60.1`） |
-| Ray | 两个不同的 CPU worker；`DR_GRPO_RAY_OK` |
-| CUDA 目标函数 | 较早的 28 项测试版本在 A40 上通过：`1 passed, 27 deselected`（Torch `2.7.1+cu126`） |
-| 真实模型训练 | 较早版本在 A40（48 GB、Python `3.11.9`、Torch `2.8.0+cu128`、SGLang `0.5.4`）完成 10 次更新；第 5 步到第 10 步之间，全部 339 个模型参数张量均无 NaN/Inf 且全部更新 |
-| 独立进程恢复 | 较早版本在 A40 上从第 2 步恢复并完成第 3 步；恢复前后两个阶段的引擎实际种子均为 `340771286`；全部 338 个 Adam 步数计数和数据 batch 计数均从 2 增至 3 |
-| 任务级评测 | 受控算法比较和评测集表现尚未验证 |
+| 新装环境测试 | CPU 测试 `40 passed, 1 skipped`；两个 CPU Ray 进程返回 `DR_GRPO_RAY_OK`；CUDA 损失和梯度检查 `1 passed, 40 deselected` |
+| 训练与恢复 | 完成 10 次更新，另起进程加载第 10 步断点，完成第 11 次更新。两个进程中的 SGLang 引擎实际种子均为 `340771286`。 |
+| 断点内容 | 全部 338 个 Adam 步数计数器和数据批次计数均从 10 增至 11。339 个模型参数张量均为有限值，其中 339 个发生变化。 |
 
-A40 上的两次 10 步短训中，第 0 步记录的奖励分别为 −0.8125（Dr. GRPO）和 −1.0（GRPO 基线），第 8 步均为 −0.875（退出前日志共记录 9 个标量点，checkpoint 计数确认完成了 10 次更新）。两次运行使用不同的采样种子，仅作独立短测，不构成受控对比；完整逐步日志和第 2→3 步恢复记录归档在 [PR #4](https://github.com/RLinf/RLinf-Hub/pull/4)。
+恢复完成后，在 Hub 根目录用 CPU 核对前后两个断点。
 
-后续代码改动已有离线 CPU 回归测试覆盖，尚未在真实模型上重跑 GPU 训练与恢复。多 rank GPU 执行、断点恢复后采样结果与未中断运行的一致性，以及受控任务级评测均未验证。
+```bash
+python algorithms/dr_grpo/tests/verify_checkpoints.py "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b" --steps 10 11
+```
+
+### 数学留出题对照
+
+Dr. GRPO 和 RLinf 自带的 GRPO 使用相同的模型、数据、批次设置、优化器和种子，各训练 10 步。基线使用 RLinf 的 GRPO 优势估计、actor 损失和优势归一化。跳过 JSONL 的前 5,000 行，从后续数据中顺序取 32 道不超过 512 个 token 的题。按统一空白字符后的题干去重，同时排除与训练所用前 256 行重复的题。每个模型对每道题贪心生成一次，最多生成 1,024 个新 token。评分使用 RLinf 的数学验证器和数据集参考答案。
+
+| 已完成更新数 | Dr. GRPO 答对数（共 32 题） | GRPO 答对数（共 32 题） |
+|---:|---:|---:|
+| 0（同一初始模型） | 6 | 6 |
+| 5 | 9 | 9 |
+| 10 | 10 | 4 |
+
+第 10 步两个模型共同答对 4 道，另有 6 道仅 Dr. GRPO 答对。本次对照仅覆盖一个训练种子和同一数据集中的少量留出题。更广泛的任务表现、多 rank 训练，以及断点恢复后采样结果与未中断运行的一致性仍待验证。
+
+在同一个 Hub 终端启动标准 GRPO 对照。此命令会建立独立的 Ray 实例，使用相同的 SGLang 采样种子。基线断点保存在 `$DR_GRPO_OUTPUT_DIR/grpo-baseline/checkpoints/`。
+
+```bash
+python algorithms/dr_grpo/tests/grpo_baseline.py
+```
+
+在 Hub 根目录运行以下命令可评测第 10 步断点。评测初始模型时省略 `--checkpoint`，并将输出改为 `heldout-base.json`。评测基线时，改用同一输出目录下的 `grpo-baseline/checkpoints/global_step_10`，并将输出改为 `heldout-grpo-step10.json`。输出的 JSON 包含每道题的数据行号、题干哈希、模型回答和评分。
+
+```bash
+python algorithms/dr_grpo/tests/evaluate_math.py \
+  --model "$DR_GRPO_MODEL_PATH" --dataset "$DR_GRPO_TRAIN_DATA" \
+  --checkpoint "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10" \
+  --output "$DR_GRPO_OUTPUT_DIR/heldout-step10.json"
+```

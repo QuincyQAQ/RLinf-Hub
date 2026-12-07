@@ -142,17 +142,45 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
 
 Expected result: `1 passed, 40 deselected`. This check compares loss and gradients with a CPU reference and verifies an optimizer update without loading a language model.
 
-### Verification evidence
+### Verification results
 
-| Level | Observed result |
+One H100 (80 GB) ran the pinned Qwen2.5-Math-1.5B recipe with Python `3.11.14`, PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`.
+
+| Check | Result |
 |---|---|
-| Offline CPU | `40 passed, 1 skipped` (Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1`) |
-| Ray | Two distinct CPU workers; `DR_GRPO_RAY_OK` |
-| CUDA objective | Earlier 28-test revision on A40: `1 passed, 27 deselected` (Torch `2.7.1+cu126`) |
-| Real-model training | Earlier revision on A40 (48 GB, Python `3.11.9`, Torch `2.8.0+cu128`, SGLang `0.5.4`): 10 updates; all 339 model tensors finite and changed between steps 5 and 10 |
-| Separate-process restore | Earlier revision on A40: restored step 2 and completed step 3; actual engine seed `340771286` matched across both phases; all 338 Adam step counters and data batch count advanced from 2 to 3 |
-| Task-level benchmarks | Controlled algorithm comparisons and held-out evaluation unverified |
+| Tests in a newly installed environment | CPU: `40 passed, 1 skipped`; two CPU Ray workers returned `DR_GRPO_RAY_OK`; CUDA loss and gradient check: `1 passed, 40 deselected` |
+| Training and recovery | Trained for 10 updates, then loaded step 10 in a separate process and completed update 11. Both SGLang processes used seed `340771286`. |
+| Checkpoint contents | All 338 Adam step counters and the dataloader batch count advanced from 10 to 11. All 339 model tensors were finite; 339 changed. |
 
-The A40 10-step smoke runs logged rewards of −0.8125 (Dr. GRPO) and −1.0 (GRPO baseline) at step 0, and −0.875 for both at step 8 (9 scalar points logged before exit; checkpoints confirm 10 completed updates). Because the two runs used different rollout seeds, they are independent smoke runs rather than a controlled comparison; full per-step logs and the step 2→3 restore record are archived in [PR #4](https://github.com/RLinf/RLinf-Hub/pull/4).
+After recovery, check both saved states on CPU from the Hub root.
 
-Subsequent code updates are covered by the offline CPU regression suite; real-model GPU training and restore have not been re-run after those updates. Multi-rank GPU execution, sampling equivalence to an uninterrupted run after resume, and controlled task-level benchmarks remain unverified.
+```bash
+python algorithms/dr_grpo/tests/verify_checkpoints.py "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b" --steps 10 11
+```
+
+### Small held-out math comparison
+
+Both Dr. GRPO and stock RLinf GRPO trained for 10 updates with the same model, dataset, batching, optimizer and configured seeds. The baseline used RLinf's GRPO advantage, actor loss and advantage normalization. After the first 5,000 JSONL rows, we selected the first 32 distinct prompts within the 512-token limit, excluding whitespace-normalized matches to the 256 training rows. Each model generated one greedy answer per prompt (up to 1,024 new tokens). RLinf's math verifier graded each answer against the dataset solutions.
+
+| Completed updates | Dr. GRPO correct / 32 | GRPO correct / 32 |
+|---:|---:|---:|
+| 0 (shared initial model) | 6 | 6 |
+| 5 | 9 | 9 |
+| 10 | 10 | 4 |
+
+At step 10, both models answered four questions correctly; Dr. GRPO alone answered six more. This diagnostic covers one training seed and a small sample from the same corpus. Broader task performance, multi-rank execution and sampling equivalence to uninterrupted training remain unverified.
+
+Run the stock control from the same Hub shell. It uses the same seeded SGLang worker and starts its own Ray head. Its checkpoints go under `$DR_GRPO_OUTPUT_DIR/grpo-baseline/checkpoints/`.
+
+```bash
+python algorithms/dr_grpo/tests/grpo_baseline.py
+```
+
+From the Hub root, score the step-10 checkpoint. For the initial model, omit `--checkpoint` and write to `heldout-base.json`. To score the control, select `grpo-baseline/checkpoints/global_step_10` under the same output directory and write to `heldout-grpo-step10.json`. The JSON includes the dataset row, prompt hash, response and grade for each question.
+
+```bash
+python algorithms/dr_grpo/tests/evaluate_math.py \
+  --model "$DR_GRPO_MODEL_PATH" --dataset "$DR_GRPO_TRAIN_DATA" \
+  --checkpoint "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10" \
+  --output "$DR_GRPO_OUTPUT_DIR/heldout-step10.json"
+```

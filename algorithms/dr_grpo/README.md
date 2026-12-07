@@ -139,11 +139,13 @@ Expected result on this test version: `1 passed, 40 deselected`. This check comp
 
 | Level | Observed result |
 |---|---|
-| Offline CPU | Review revision: `40 passed, 1 skipped`; CPU/Ray environment: Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1` |
+| Offline CPU | `f58f8ef`: `40 passed, 1 skipped`; CPU/Ray environment: Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1` |
 | Ray | Two distinct CPU workers; `DR_GRPO_RAY_OK` |
 | CUDA objective | Historical A40 check: `1 passed, 27 deselected` on an earlier 28-test version; Torch `2.7.1+cu126` |
 | Real-model training | A40 48 GB, Python `3.11.9`, Torch `2.8.0+cu128`, SGLang `0.5.4`: 10 updates; all 339 model tensors finite and changed between steps 5 and 10 |
 | Separate-process restore | Earlier source: restore step 2 and complete step 3; actual engine seed `340771286` in both phases; all 338 Adam counters and the data batch count advance from 2 to 3 |
 | Task-level benchmarks | Controlled algorithm comparisons and held-out performance unverified |
+
+The A40 smoke runs took 10 updates each. Dr. GRPO and the GRPO baseline logged rewards of −0.8125 and −1.0 at step 0, and −0.875 for both at step 8. They used different rollout seeds. The nine logged steps show the behavior of those two runs. See “Historical training smoke scalars (independent runs)” for the full reward, loss and gradient-norm series, and the adjacent section for the step 2→3 recovery record. [PR #4 verification evidence](https://github.com/RLinf/RLinf-Hub/pull/4)
 
 The restore outputs passed a corrected CPU check after private validation-script failures; the PR description retains those failures and the detailed evidence. The review fixes have CPU regression coverage; real-model GPU training has not been repeated after them. Multi-rank GPU execution and equivalence to uninterrupted sampling remain unverified.

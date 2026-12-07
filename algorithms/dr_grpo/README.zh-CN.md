@@ -139,11 +139,13 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
 
 | 层级 | 已观察到的结果 |
 |---|---|
-| CPU 离线测试 | 本次修订为 `40 passed, 1 skipped`；CPU/Ray 环境为 Python `3.12.13`、Torch `2.10.0+cu128`（使用 CPU）、Hydra `1.3.8`、Ray `2.60.1` |
+| CPU 离线测试 | `f58f8ef`：`40 passed, 1 skipped`；CPU/Ray 环境为 Python `3.12.13`、Torch `2.10.0+cu128`（使用 CPU）、Hydra `1.3.8`、Ray `2.60.1` |
 | Ray | 两个不同的 CPU worker；`DR_GRPO_RAY_OK` |
 | CUDA 目标函数 | 历史 A40 检查：`1 passed, 27 deselected`，来自较早的 28 项测试版本；Torch `2.7.1+cu126` |
 | 真实模型训练 | A40 48 GB、Python `3.11.9`、Torch `2.8.0+cu128`、SGLang `0.5.4`：完成 10 次更新；第 5、10 步的 339 个模型张量均有限且发生变化 |
 | 独立进程恢复 | 较早版本从第 2 步恢复并完成第 3 步；两个引擎的实际种子均为 `340771286`；338 个 Adam 计数和数据 batch 计数均从 2 增至 3 |
 | 任务级评测 | 受控算法比较和留出集表现尚未验证 |
+
+两次 A40 短训各完成了 10 次更新。第 0 步记录的奖励分别为 −0.8125（Dr. GRPO）和 −1.0（GRPO 基线），第 8 步均为 −0.875。两次采样使用不同的随机种子，这 9 个记录点描述的是各自的训练过程。展开 PR 正文中的“Historical training smoke scalars (independent runs)”可查看逐步奖励、损失和梯度范数，下一节记录了从第 2 步恢复到第 3 步的结果。[PR #4 验证记录](https://github.com/RLinf/RLinf-Hub/pull/4)
 
 恢复产物在修正私有验证脚本后通过 CPU 检查；脚本失败记录和详细证据保留在 PR 说明中。本次评审修复有 CPU 回归测试覆盖，修复后尚未重跑真实模型 GPU 训练。多 rank GPU 执行和与不中断采样的等价性仍未验证。

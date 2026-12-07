@@ -177,8 +177,8 @@ def test_old_policy_and_ppo_clipping_do_not_change_reinforce_gradient():
     ]
     torch.testing.assert_close(losses[0], losses[1])
     gradients = [
-        torch.autograd.grad(l, (p, a), retain_graph=True, allow_unused=True)
-        for l in losses
+        torch.autograd.grad(loss, (p, a), retain_graph=True, allow_unused=True)
+        for loss in losses
     ]
     torch.testing.assert_close(gradients[0][0], gradients[1][0])
     assert gradients[0][1] is None

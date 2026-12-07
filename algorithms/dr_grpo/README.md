@@ -6,13 +6,18 @@ This extension implements [Dr. GRPO](https://github.com/sail-sg/understand-r1-ze
 
 ## Scope
 
-The estimator subtracts each prompt group's mean reward without standard-deviation normalization. The PPO-clipped policy loss divides the masked token sum by `B * L_max`, where `B` counts completions and `L_max` is the fixed padded response width. The bundled recipe leaves `algorithm.clip_log_ratio_min` and `algorithm.clip_log_ratio_max` unset. Setting either adds a clamp before exponentiating the log ratio and changes the objective. The formula follows the [official implementation](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308).
+The estimator subtracts each prompt group's mean reward without standard-deviation normalization. The PPO-clipped policy loss divides the masked token sum by `B * L_max`, where `B` counts completions and `L_max` is the fixed padded response length. The bundled recipe leaves `algorithm.clip_log_ratio_min` and `algorithm.clip_log_ratio_max` unset; setting either adds a clamp before exponentiating the log ratio and changes the objective. The formula follows the [official implementation](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308).
 
-The recipe supports single-node colocated FSDP with complete prompt groups per actor rank. Multi-turn agents, Megatron, disaggregated placement, variable-length packing, advantage whitening, KL penalties, and entropy bonuses are outside its scope. The supplied actor adapter handles custom reasoning advantages on the pinned RLinf revision. SGLang `0.5.4` uses a two-tag offload adapter; the configured seed is forwarded on all SGLang versions, with real-model validation limited to `0.5.4`.
+- **Supported:** single-node colocated FSDP with padded batches and complete prompt groups per actor rank.
+- **Out of scope:** multi-turn agents, Megatron, disaggregated placement, variable-length packing, advantage whitening, KL penalties, and entropy bonuses.
+
+Launch through `python -m dr_grpo.train`, which automatically handles RLinf `0.4.0` custom advantage dispatch, rollout seed forwarding across SGLang versions, and SGLang `0.5.4` weight/KV-cache offload compatibility. Real-model GPU validation covers SGLang `0.5.4` only.
 
 ## Install
 
-Start in the RLinf-Hub root on x86-64 Linux with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl installed. If you only have the Hub checkout, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` once from its root. For an existing checkout elsewhere, set `RLINF_REPO` to its absolute path. `--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron-specific native build for this FSDP recipe.
+Requirements: an x86-64 Linux host with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl. If you only have the Hub checkout, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` once from the RLinf-Hub root; if your RLinf checkout lives elsewhere, set `RLINF_REPO` to its absolute path first.
+
+Run the commands below from the RLinf-Hub root to install RLinf `0.4.0` and the extension requirements (`--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron native build for this FSDP recipe).
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
@@ -26,7 +31,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 
 ## Shell setup
 
-From the Hub root, run this block before the download, training, and verification commands. Repeat it in each fresh terminal or GPU allocation, using the same RLinf checkout path. Preserve the device visibility assigned to your process.
+From the Hub root, run this block before downloading assets, training, or running verification tests, and repeat it in each fresh terminal or GPU allocation using the same RLinf checkout path. Keep your existing `CUDA_VISIBLE_DEVICES` setting (for example, from Slurm). The bundled Hydra config reads `DR_GRPO_MODEL_PATH`, `DR_GRPO_TRAIN_DATA`, and `DR_GRPO_OUTPUT_DIR`, so you can point them at existing local copies if you already have the assets.
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
@@ -56,7 +61,7 @@ hf download --repo-type dataset inclusionAI/AReaL-boba-Data \
 
 ## Run training
 
-The bundled Hydra recipe is [`configs/qwen2.5-1.5b-dr-grpo.yaml`](configs/qwen2.5-1.5b-dr-grpo.yaml). Inspect it after shell setup, before starting GPU workers.
+The bundled Hydra recipe is [`configs/qwen2.5-1.5b-dr-grpo.yaml`](configs/qwen2.5-1.5b-dr-grpo.yaml). Inspect the resolved config on CPU after shell setup, before starting GPU workers.
 
 ```bash
 python -m dr_grpo.train --cfg job --resolve
@@ -64,7 +69,7 @@ python -m dr_grpo.train --cfg job --resolve
 
 Expected output includes `adv_type: dr_grpo`, `loss_type: dr_grpo`, `return_logprobs: false`, and `save_full_model_weights: false`.
 
-Use one GPU with at least 48 GB memory and 4 available CPU cores. After shell setup on that host, define and run this shell helper. It starts a private Ray head, forwards Hydra overrides, and cleans up its own Ray instance and temporary directory on exit.
+Use one GPU with at least 48 GB memory and 4 available CPU cores. After shell setup on that host, define this shell helper to start a private Ray head, forward Hydra overrides, and clean up its own Ray instance and temporary directory on exit.
 
 ```bash
 run_dr_grpo() {
@@ -95,7 +100,7 @@ Start the recipe with the helper.
 run_dr_grpo
 ```
 
-The recipe runs 10 updates on the first 256 dataset rows: 8 prompts per rollout, 4 completions per prompt, a 512-token prompt limit, and a 1,024-token fixed padded response width. Actor/data seed is `1234`, rollout seed is `340771286`, and learning rate is `1e-6`.
+The recipe runs 10 updates on the first 256 dataset rows: 8 prompts per rollout, 4 completions per prompt, a 512-token prompt limit, and a 1,024-token fixed padded response length. Actor/data seed is `1234`, rollout seed is `340771286`, and learning rate is `1e-6`.
 
 Expected completion is `Step limit given by max_steps=10 reached. Stopping run` and `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10/`, containing `actor/` and `data/`. Checkpoints use RLinf's distributed format; standalone full-model export is disabled.
 
@@ -106,11 +111,13 @@ run_dr_grpo runner.max_steps=11 \
   "runner.resume_dir=$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10"
 ```
 
-Expected output includes restoration from step 10 and `global_step_11/`. When changing lengths, keep `runner.seq_length - data.max_prompt_length`, `actor.model.encoder_seq_length - data.max_prompt_length`, and `algorithm.sampling_params.max_new_tokens` equal.
+Expected output includes restoration from step 10 and `global_step_11/`.
+
+When overriding sequence lengths, keep `runner.seq_length - data.max_prompt_length`, `actor.model.encoder_seq_length - data.max_prompt_length`, and `algorithm.sampling_params.max_new_tokens` equal.
 
 ## Verify
 
-After Shell setup, run the offline CPU contract tests from the Hub root.
+After Shell setup, run the offline CPU unit tests from the Hub root.
 
 ```bash
 python -m pytest -q algorithms/dr_grpo/tests/test_dr_grpo.py
@@ -118,7 +125,7 @@ python -m pytest -q algorithms/dr_grpo/tests/test_dr_grpo.py
 
 Expected result: `40 passed, 1 skipped`; the CUDA test is opt-in. Tests cover reference losses and gradients, clipping with nonzero old-policy log probabilities, group centering, masks, microbatch/rank averaging, real registries, the actor adapter, Hydra composition, missing/unsupported settings, and version-specific rollout behavior.
 
-Check extension loading and backward in two CPU Ray processes.
+Check extension loading and a backward pass in two CPU Ray processes.
 
 ```bash
 python algorithms/dr_grpo/tests/ray_smoke.py
@@ -133,19 +140,19 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
   algorithms/dr_grpo/tests/test_dr_grpo.py -k gpu_objective
 ```
 
-Expected result on this test version: `1 passed, 40 deselected`. This check compares loss and gradients with a CPU reference and verifies an optimizer update without loading a language model.
+Expected result: `1 passed, 40 deselected`. This check compares loss and gradients with a CPU reference and verifies an optimizer update without loading a language model.
 
 ### Verification evidence
 
 | Level | Observed result |
 |---|---|
-| Offline CPU | `f58f8ef`: `40 passed, 1 skipped`; CPU/Ray environment: Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1` |
+| Offline CPU | `40 passed, 1 skipped` (Python `3.12.13`, Torch `2.10.0+cu128` on CPU, Hydra `1.3.8`, Ray `2.60.1`) |
 | Ray | Two distinct CPU workers; `DR_GRPO_RAY_OK` |
-| CUDA objective | Historical A40 check: `1 passed, 27 deselected` on an earlier 28-test version; Torch `2.7.1+cu126` |
-| Real-model training | A40 48 GB, Python `3.11.9`, Torch `2.8.0+cu128`, SGLang `0.5.4`: 10 updates; all 339 model tensors finite and changed between steps 5 and 10 |
-| Separate-process restore | Earlier source: restore step 2 and complete step 3; actual engine seed `340771286` in both phases; all 338 Adam counters and the data batch count advance from 2 to 3 |
-| Task-level benchmarks | Controlled algorithm comparisons and held-out performance unverified |
+| CUDA objective | Earlier 28-test revision on A40: `1 passed, 27 deselected` (Torch `2.7.1+cu126`) |
+| Real-model training | Earlier revision on A40 (48 GB, Python `3.11.9`, Torch `2.8.0+cu128`, SGLang `0.5.4`): 10 updates; all 339 model tensors finite and changed between steps 5 and 10 |
+| Separate-process restore | Earlier revision on A40: restored step 2 and completed step 3; actual engine seed `340771286` matched across both phases; all 338 Adam step counters and data batch count advanced from 2 to 3 |
+| Task-level benchmarks | Controlled algorithm comparisons and held-out evaluation unverified |
 
-The A40 smoke runs took 10 updates each. Dr. GRPO and the GRPO baseline logged rewards of −0.8125 and −1.0 at step 0, and −0.875 for both at step 8. They used different rollout seeds. The nine logged steps show the behavior of those two runs. See “Historical training smoke scalars (independent runs)” for the full reward, loss and gradient-norm series, and the adjacent section for the step 2→3 recovery record. [PR #4 verification evidence](https://github.com/RLinf/RLinf-Hub/pull/4)
+The A40 10-step smoke runs logged rewards of −0.8125 (Dr. GRPO) and −1.0 (GRPO baseline) at step 0, and −0.875 for both at step 8 (9 scalar points logged before exit; checkpoints confirm 10 completed updates). Because the two runs used different rollout seeds, they are independent smoke runs rather than a controlled comparison; full per-step logs and the step 2→3 restore record are archived in [PR #4](https://github.com/RLinf/RLinf-Hub/pull/4).
 
-The restore outputs passed a corrected CPU check after private validation-script failures; the PR description retains those failures and the detailed evidence. The review fixes have CPU regression coverage; real-model GPU training has not been repeated after them. Multi-rank GPU execution and equivalence to uninterrupted sampling remain unverified.
+Subsequent code updates are covered by the offline CPU regression suite; real-model GPU training and restore have not been re-run after those updates. Multi-rank GPU execution, sampling equivalence to an uninterrupted run after resume, and controlled task-level benchmarks remain unverified.

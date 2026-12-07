@@ -14,6 +14,8 @@
 
 """Validate the supported single-turn FSDP recipe before creating workers."""
 
+from collections.abc import Mapping
+
 from omegaconf import DictConfig, OmegaConf
 
 _MISSING = object()
@@ -54,6 +56,19 @@ def validate_config(cfg: DictConfig) -> None:
             raise ValueError(f"Missing required setting: {path}.")
         if actual != expected:
             raise ValueError(f"Expected {path}={expected!r}, got {actual!r}.")
+    gen_batches = cfg.algorithm.get("max_num_gen_batches", 1)
+    if type(gen_batches) is not int or gen_batches != 1:
+        raise ValueError(
+            f"Expected algorithm.max_num_gen_batches to be the integer 1, got {gen_batches!r}."
+        )
+    down_sampling = cfg.algorithm.get("down_sampling", {})
+    if not isinstance(down_sampling, Mapping):
+        raise TypeError(
+            "Expected algorithm.down_sampling to be a mapping. "
+            "Omit it or set algorithm.down_sampling.do_down_sampling=false."
+        )
+    if down_sampling.get("do_down_sampling", False):
+        raise ValueError("RLOO requires complete, unfiltered prompt groups.")
     if OmegaConf.select(
         cfg, "rollout.rollout_backend", default="sglang"
     ) == "sglang" and OmegaConf.select(cfg, "rollout.enforce_eager", default=False):

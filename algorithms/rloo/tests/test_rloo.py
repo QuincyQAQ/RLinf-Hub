@@ -258,6 +258,49 @@ def test_missing_required_settings_fail_before_workers(path: str) -> None:
         validate_config(cfg)
 
 
+@pytest.mark.parametrize(
+    "overrides,error",
+    [
+        (
+            [
+                "+algorithm.max_num_gen_batches=1",
+                "+algorithm.down_sampling.do_down_sampling=false",
+            ],
+            None,
+        ),
+        (["+algorithm.max_num_gen_batches=2"], "max_num_gen_batches"),
+        (["+algorithm.max_num_gen_batches=1.0"], "max_num_gen_batches"),
+        (["+algorithm.max_num_gen_batches=true"], "max_num_gen_batches"),
+        (["+algorithm.down_sampling={}"], None),
+        (
+            ["+algorithm.down_sampling.do_down_sampling=true"],
+            "unfiltered prompt groups",
+        ),
+    ],
+)
+def test_on_policy_rollout_config(overrides, error) -> None:
+    with initialize_config_dir(config_dir=str(PROJECT / "configs"), version_base="1.1"):
+        cfg = compose(config_name="qwen2.5-1.5b-rloo", overrides=overrides)
+    if error is None:
+        validate_config(cfg)
+    else:
+        with pytest.raises(ValueError, match=error):
+            validate_config(cfg)
+
+
+@pytest.mark.parametrize("value", ["false", "null", "[]"])
+def test_down_sampling_requires_a_mapping(value: str) -> None:
+    with initialize_config_dir(config_dir=str(PROJECT / "configs"), version_base="1.1"):
+        cfg = compose(
+            config_name="qwen2.5-1.5b-rloo",
+            overrides=[f"+algorithm.down_sampling={value}"],
+        )
+    with pytest.raises(
+        TypeError, match="algorithm.down_sampling.do_down_sampling=false"
+    ):
+        validate_config(cfg)
+
+
 @pytest.mark.parametrize("sampling", [{}, {"do_sample": False}, {"temperature": 0.7}])
 def test_rollout_sampling_override_fails_before_workers(sampling) -> None:
     cfg = load_config()

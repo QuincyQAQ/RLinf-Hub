@@ -8,54 +8,64 @@ This extension implements sequence-level REINFORCE Leave-One-Out (RLOO) for sing
 
 For each prompt group, each completion's baseline is the mean reward of the other completions. The objective averages sequence log likelihoods weighted by leave-one-out advantages over completions: valid token log probabilities are summed within each response. This follows the sequence estimator in [Ahmadian et al., ACL 2024, section 2.3](https://aclanthology.org/2024.acl-long.662/), with verifier rewards and zero KL coefficient for this math recipe.
 
-Training uses one optimizer update per fresh rollout batch, temperature 1, no forced minimum response length, and no advantage whitening or PPO ratio clipping. The recipe supports dense, single-node colocated FSDP; multi-turn, replay, multiple minibatch updates, KL/entropy regularization, Megatron, and dynamic packing are outside its scope. Sampling, model updates, rewards, and checkpoints use the pinned RLinf implementation; SGLang `0.5.4` uses a version-scoped weight/KV offload adapter. The supplied training entry point includes the actor hook required for custom reasoning advantages in this RLinf revision.
+Each update consumes one fresh rollout batch with complete prompt groups. The defaults are one generation batch and no reward down-sampling. To set both explicitly on the command line, pass `+algorithm.max_num_gen_batches=1 +algorithm.down_sampling.do_down_sampling=false`. Training uses temperature 1, no forced minimum response length, and no advantage whitening or PPO ratio clipping. The recipe supports dense, single-node colocated FSDP; multi-turn, replay, multiple minibatch updates, KL/entropy regularization, Megatron, and dynamic packing are outside its scope. Sampling, model updates, rewards, and checkpoints use the pinned RLinf implementation; SGLang `0.5.4` uses a version-scoped weight/KV offload adapter. The supplied training entry point includes the actor hook required for custom reasoning advantages in this RLinf revision.
 
 ## Install
 
-Start in the RLinf-Hub root on an x86-64 Linux host with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl installed. Set `RLINF_REPO` to your RLinf checkout, then install its agentic environment and the RLinf package. `--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron-specific native build for this FSDP recipe.
+Start in the RLinf-Hub root on an x86-64 Linux host with CUDA 12.8, a C/C++ toolchain, CMake, Git, and curl installed. The commands assume the RLinf checkout is at `../RLinf`. If you only have the Hub checkout, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` once from its root. If it is elsewhere, set `RLINF_REPO` to its absolute path first. `--no-root` leaves system packages to the host; `TEST_BUILD=1` skips the Megatron-specific native build for this FSDP recipe.
 
 ```bash
-RLINF_HUB_ROOT=$PWD
-cd "$RLINF_REPO"
-git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf
-TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-  --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
-source .venv/bin/activate
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
+(
+  set -e
+  cd "$RLINF_REPO"
+  git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf
+  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+    --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
+)
 ```
 
 Installation reports conflicts in the legacy engine's dependency metadata. RLinf documents its FlashInfer/FFI override in the [pinned recipe](https://github.com/RLinf/RLinf/blob/c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf/requirements/agentic/sglang_0.5.4_cu12.txt).
 
-Return to the RLinf-Hub root for the remaining commands. Install the extension requirements and register it in each process.
+From the same Hub root, install the extension requirements into the new environment.
 
 ```bash
-cd "$RLINF_HUB_ROOT"
-python -m pip install -r algorithms/rloo/requirements.txt
+"$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt
+```
+
+## Set up each shell
+
+From the Hub root, run this block in each new terminal or GPU job. Set `RLINF_REPO` again if you use a different checkout. Use the same output directory when resuming a run.
+
+```bash
+export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
+source "$RLINF_REPO/.venv/bin/activate"
 export PYTHONPATH="$PWD/algorithms/rloo${PYTHONPATH:+:$PYTHONPATH}"
 export RLINF_EXT_MODULE=rloo
+export RLOO_MODEL_PATH="$PWD/outputs/rloo_assets/model"
+export RLOO_TRAIN_DATA="$PWD/outputs/rloo_assets/data/AReaL-boba-106k.jsonl"
+export RLOO_OUTPUT_DIR="$PWD/outputs/rloo"
 python -c "from rloo import register; register(); print('rloo registered')"
 ```
 
 Expected output: `rloo registered`. The extension adds advantage and loss entries while preserving the built-in entries.
 
-## Download assets
+## Download the model and dataset
 
 Download the pinned public model and dataset into the ignored `outputs/` directory.
 
 ```bash
-mkdir -p outputs/rloo_assets
 hf download Qwen/Qwen2.5-Math-1.5B \
   --revision 4a83ca6e4526a4f2da3aa259ec36c259f66b2ab2 \
-  --local-dir outputs/rloo_assets/model
+  --local-dir "$RLOO_MODEL_PATH"
 hf download --repo-type dataset inclusionAI/AReaL-boba-Data \
   AReaL-boba-106k.jsonl --revision 1799c00be3f1216ab55a5cae3562d654dbfd7d82 \
-  --local-dir outputs/rloo_assets/data
-export RLOO_MODEL_PATH="$PWD/outputs/rloo_assets/model"
-export RLOO_TRAIN_DATA="$PWD/outputs/rloo_assets/data/AReaL-boba-106k.jsonl"
+  --local-dir "$(dirname "$RLOO_TRAIN_DATA")"
 ```
 
 ## Run training
 
-Inspect the resolved recipe without allocating GPUs.
+Inspect the resolved [`configs/qwen2.5-1.5b-rloo.yaml`](configs/qwen2.5-1.5b-rloo.yaml) recipe on CPU.
 
 ```bash
 python -m rloo.train --cfg job --resolve
@@ -63,10 +73,9 @@ python -m rloo.train --cfg job --resolve
 
 Expected output includes `adv_type: rloo`, `loss_type: rloo`, `n_minibatches: 1`, and `save_full_model_weights: false`.
 
-Inside a single-GPU allocation with at least 4 CPU cores and 64 GB RAM, launch the two-update recipe. The launcher owns a private Ray head and gives its exact address to training and spawned SGLang workers. Preserve the scheduler's `CUDA_VISIBLE_DEVICES` setting.
+On a host with one GPU, at least 4 CPU cores and 64 GB RAM, complete [shell setup](#set-up-each-shell) and launch the two-update recipe. This recipe has run on a 48 GB A40 and an 80 GB H100. The launcher owns a private Ray head and gives its exact address to training and spawned SGLang workers. Preserve the scheduler's `CUDA_VISIBLE_DEVICES` setting.
 
 ```bash
-export RLOO_OUTPUT_DIR="$PWD/outputs/rloo"
 python -m rloo.launch
 ```
 
@@ -83,7 +92,7 @@ Expected output includes `Setting global step to 2`, the step-3 completion messa
 
 ## Verify
 
-Run the offline objective, gradient, registry, actor-hook, and config checks from the Hub root.
+After shell setup, run the offline objective, gradient, registration, actor and configuration checks from the Hub root.
 
 ```bash
 python -m pip install pytest
@@ -99,7 +108,11 @@ Run the optional CUDA numerical check inside a GPU allocation.
 RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
 ```
 
-Independent reproduction used a fresh Python `3.11.14` environment and one NVIDIA H100 with 80 GB GPU memory, with PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. Verified public model, dataset, and package caches were reused, with dependencies downloaded through a public PyPI mirror. Both training phases ran through `python -m rloo.launch` with the pinned model, dataset, and configuration above.
+Expected result: `61 passed, 1 skipped` on CPU. At `73fac03`, the result was `52 passed, 1 skipped`. The configuration tests cover missing and explicit defaults, invalid override types, extra generation batches and reward down-sampling.
+
+### H100 reproduction at `9f22e0e`
+
+The results in the table below were recorded with a fresh Python `3.11.14` environment and one NVIDIA H100 with 80 GB GPU memory, with PyTorch `2.8.0`, SGLang `0.5.4`, and Transformers `4.57.1`. Verified public model, dataset, and package caches were reused, with dependencies downloaded through a public PyPI mirror. Both training phases ran through `python -m rloo.launch` with the pinned model, dataset, and configuration above.
 
 | Check | Observed result |
 |---|---|

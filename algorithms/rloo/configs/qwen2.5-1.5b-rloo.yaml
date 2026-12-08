@@ -1,4 +1,4 @@
-# Adapted from RLinf c663d6f examples/reasoning/config/math/qwen2.5-1.5b-grpo-fsdp.yaml.
+# Adapted from RLinf c554a1a examples/reasoning/config/math/qwen2.5-1.5b-grpo-fsdp.yaml.
 defaults:
 - _self_
 - override hydra/job_logging: stdout
@@ -39,8 +39,8 @@ algorithm:
   recompute_logprobs: true
   shuffle_rollout: false
   loss_type: rloo
-  # FSDP initializes this reducer. The RLOO loss computes its own sequence mean.
-  loss_agg_func: seq-mean-token-sum
+  # All sampled completions count toward the batch mean, including empty ones.
+  loss_agg_func: rloo-completion-mean
   kl_beta: 0.0
   kl_penalty_type: low_var_kl
   ratio_clip_eps: 0.2
@@ -79,7 +79,6 @@ rollout:
   eos: null
   rollout_backend: sglang
   sglang:
-    random_seed: 340771286
     attention_backend: triton
     decode_log_interval: 500000
     use_torch_compile: false

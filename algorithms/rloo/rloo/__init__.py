@@ -17,9 +17,14 @@
 
 def register() -> None:
     """Register the advantage and policy loss in each process."""
-    from rlinf.algorithms.registry import register_advantage, register_policy_loss
+    from rlinf.algorithms.registry import (
+        register_advantage,
+        register_loss_agg,
+        register_policy_loss,
+    )
 
-    from .objective import compute_advantages, compute_policy_loss
+    from .objective import completion_mean, compute_advantages, compute_policy_loss
 
-    register_advantage("rloo")(compute_advantages)
+    register_loss_agg("rloo-completion-mean")(completion_mean)
+    register_advantage("rloo", requires_group_baseline=True)(compute_advantages)
     register_policy_loss("rloo")(compute_policy_loss)

@@ -77,7 +77,7 @@ RLinf-Hub/
 
 | 作品 | 论文 / 上游仓库 | 贡献者 | RLinf 版本 | 简介 |
 |---|---|---|---|---|
-| [RLOO](algorithms/rloo/README.zh-CN.md) | [Ahmadian 等，ACL 2024](https://aclanthology.org/2024.acl-long.662/) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | 单轮数学推理的留一法序列目标与 on-policy FSDP 配置 |
+| [RLOO](algorithms/rloo/README.zh-CN.md) | [Ahmadian 等，ACL 2024](https://aclanthology.org/2024.acl-long.662/) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `main (c554a1a)` | 单轮数学推理的留一法序列目标与 on-policy FSDP 配置 |
 
 ### 模型（[`models/`](models/)）
 

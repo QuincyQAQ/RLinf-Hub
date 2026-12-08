@@ -12,17 +12,20 @@ Single-node colocated FSDP with complete prompt groups on each actor rank. Each 
 
 ## Install
 
-Use x86-64 Linux with a CUDA 12.9 or 13.0 compatible GPU stack, Git, curl, CMake, and a C/C++ toolchain. From the RLinf-Hub root, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` if the core checkout is missing. For an existing checkout elsewhere, set `RLINF_REPO` to its absolute path. Install the core dependencies pinned for SGLang `0.5.12.post1`.
+Use x86-64 Linux with glibc 2.34 or newer, a CUDA 12.9 or 13.0 compatible GPU stack, Git, curl, CMake, and a C/C++ toolchain. Make `uv` available on `PATH`, or provide `pip` so the installer can install it. From the RLinf-Hub root, run `git clone https://github.com/RLinf/RLinf.git ../RLinf` if the core checkout is missing. For an existing checkout elsewhere, set `RLINF_REPO` to its absolute path. Install the core dependencies pinned for SGLang `0.5.12.post1`.
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 (
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
-  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+  TEST_BUILD=1 UNINSTALL_FA4=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
     --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
-) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt
+) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt && \
+  "$RLINF_REPO/.venv/bin/python" -m pip uninstall -y sgl-deep-gemm
 ```
+
+The FSDP actor uses PyTorch scaled dot-product attention (SDPA). SGLang uses Triton for rollout. This bf16 recipe can run without DeepGEMM. On H100, the optional `sgl-deep-gemm==0.1.0` package adds non-module entries to Python’s module registry and prevents the pinned RLinf release from loading SGLang. The uninstall command above applies to the recipe’s virtual environment.
 
 ## Set up each shell
 
@@ -124,4 +127,6 @@ The mean loss gradient across all 16 batches is exactly −0.25 for each estimat
 
 ### Verification record
 
-The CPU tests, two-process Ray registration and standard launcher's config resolution passed on the current core revision. An earlier integration (`d8153c9`) completed two updates and a step-2 to step-3 restore on one H100 (80 GB). All 338 Adam counters advanced and all 339 model tensors were finite and changed. That training used an existing environment with RLinf `c663d6f` and SGLang `0.5.4`; CPU, Ray and CUDA checks also passed in a fresh install of those versions. The historical run used the earlier launcher. Held-out math accuracy and paper-scale RLHF performance remain unverified.
+On core `c554a1a`, the implementation at Hub `fb91057` completed two training updates on one H100 (80 GB). A new process restored step 2 and completed step 3. The checkpoint verifier confirmed that the dataloader advanced, all 338 Adam counters matched the steps, and all 339 model tensors were finite and changed. The run used Python 3.11.14, PyTorch `2.11.0+cu130`, SGLang `0.5.12.post1`, Transformers `5.6.1`, and the stock FSDP actor with SDPA. The offline suite and the optional CUDA gradient test also passed in this environment.
+
+The two-worker CPU Ray check and the standard launcher’s configuration check also passed. An earlier integration (`d8153c9`, core `c663d6f`, SGLang `0.5.4`) completed 2→3 recovery in an existing environment. Its CPU, Ray, and CUDA checks also passed in a fresh installation of those versions. Held-out math accuracy, multi-rank behavior, and paper-scale RLHF performance remain unverified.

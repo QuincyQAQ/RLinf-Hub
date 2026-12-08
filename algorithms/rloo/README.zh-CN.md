@@ -12,17 +12,20 @@
 
 ## 安装
 
-在配有 CUDA 12.9 或 13.0 兼容 GPU 环境的 x86-64 Linux 主机上安装。准备 Git、curl、CMake 和 C/C++ 工具链。在 RLinf-Hub 根目录，若尚无核心仓库，先执行 `git clone https://github.com/RLinf/RLinf.git ../RLinf`。已有仓库时可将 `RLINF_REPO` 指向其绝对路径。使用核心仓库为 SGLang `0.5.12.post1` 指定的依赖版本。
+在 x86-64 Linux 上安装，需 glibc 2.34 或更高版本，以及兼容 CUDA 12.9 或 13.0 的 GPU 环境。准备 Git、curl、CMake 和 C/C++ 工具链。确保 `PATH` 上有 `uv`，或提供 `pip` 供安装脚本安装 `uv`。在 RLinf-Hub 根目录，若尚无核心仓库，先执行 `git clone https://github.com/RLinf/RLinf.git ../RLinf`。已有仓库时可将 `RLINF_REPO` 指向其绝对路径。使用核心仓库为 SGLang `0.5.12.post1` 指定的依赖版本。
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 (
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
-  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+  TEST_BUILD=1 UNINSTALL_FA4=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
     --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
-) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt
+) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt && \
+  "$RLINF_REPO/.venv/bin/python" -m pip uninstall -y sgl-deep-gemm
 ```
+
+FSDP actor 使用 PyTorch 缩放点积注意力（SDPA），SGLang 使用 Triton 采样。本 bf16 配置无需 DeepGEMM。在 H100 上，可选包 `sgl-deep-gemm==0.1.0` 会向 Python 模块注册表写入非模块对象，导致固定版本的 RLinf 无法加载 SGLang。上面的卸载命令仅作用于本配置的虚拟环境。
 
 ## 设置终端环境
 
@@ -124,4 +127,6 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 
 ### 实测范围
 
-当前核心版本已通过 CPU 测试、双进程 Ray 注册和标准入口配置解析。较早的集成提交 `d8153c9` 曾在单张 H100（80 GB）上完成两步训练并从第 2 步恢复至第 3 步，338 个 Adam 计数器全部推进，339 个模型参数张量均为有限值且全部变化。当时训练使用已安装的 RLinf `c663d6f` 和 SGLang `0.5.4` 环境；同版本的全新环境另行通过了 CPU、Ray 和 CUDA 检查。这份历史记录使用旧版启动路径。数学留出集准确率与论文规模的 RLHF 实验仍待验证。
+Hub 提交 `fb91057` 在核心提交 `c554a1a` 上用一张 H100（80 GB）完成了两步训练。另起进程加载第 2 步的 checkpoint 后，训练推进至第 3 步。检查脚本确认数据加载位置向前推进，338 个 Adam 计数器均与步数一致，339 个模型张量均为有限值且全部发生变化。运行环境为 Python 3.11.14、PyTorch `2.11.0+cu130`、SGLang `0.5.12.post1` 和 Transformers `5.6.1`，使用原生 FSDP actor 和 SDPA。同一环境也通过了离线测试和可选 CUDA 梯度测试。
+
+双进程 CPU Ray 检查和标准训练入口的配置检查均已通过。较早版本（Hub `d8153c9`、核心 `c663d6f`、SGLang `0.5.4`）使用已有环境完成了第 2 步至第 3 步的恢复，同版本的全新环境另行通过了 CPU、Ray 和 CUDA 检查。数学留出集准确率、多卡行为和论文规模的 RLHF 效果仍待验证。

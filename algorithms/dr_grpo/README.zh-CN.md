@@ -62,14 +62,14 @@ python "$launcher" --config-path "$config_dir" --config-name "$recipe" --cfg job
 python "$launcher" --config-path "$config_dir" --config-name "$recipe"
 ```
 
-训练完成时输出 `Step limit given by max_steps=10 reached`。`save_interval: 5` 会在 `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/` 下保存 `global_step_5/` 和 `global_step_10/`。另起进程加载第 10 步的 checkpoint，完成第 11 步更新。
+训练成功时，日志中应出现 `Step limit given by max_steps=10 reached`。`save_interval: 5` 会在 `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/` 下保存 `global_step_5/` 和 `global_step_10/`。另起进程加载第 10 步的 checkpoint，完成第 11 步更新。
 
 ```bash
 python "$launcher" --config-path "$config_dir" --config-name "$recipe" runner.max_steps=11 \
   "runner.resume_dir=$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10"
 ```
 
-日志应显示 `Setting global step to 10` 和第 11 步完成信息。随后可用 CPU 检查两个分布式 checkpoint。
+日志应显示 `Setting global step to 10` 和第 11 步完成信息。RLinf 也会在最后一步保存，因此恢复运行结束后应生成 `global_step_11/`。随后可用 CPU 检查两个分布式 checkpoint。
 
 ```bash
 python algorithms/dr_grpo/tests/verify_checkpoints.py "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b" --steps 10 11

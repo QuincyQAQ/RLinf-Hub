@@ -62,14 +62,14 @@ Use one GPU for both rollout and training. Each update draws 8 prompts from the 
 python "$launcher" --config-path "$config_dir" --config-name "$recipe"
 ```
 
-Training logs `Step limit given by max_steps=10 reached`. With `save_interval: 5`, both `global_step_5/` and `global_step_10/` are saved under `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/`. Resume step 10 in a separate process to complete update 11.
+On success, expect `Step limit given by max_steps=10 reached` in the training log. With `save_interval: 5`, both `global_step_5/` and `global_step_10/` are saved under `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/`. Resume step 10 in a separate process to complete update 11.
 
 ```bash
 python "$launcher" --config-path "$config_dir" --config-name "$recipe" runner.max_steps=11 \
   "runner.resume_dir=$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10"
 ```
 
-The log should show `Setting global step to 10` and the step-11 completion message. Check the two distributed checkpoints on CPU.
+The log should show `Setting global step to 10` and the step-11 completion message. RLinf also saves at the final step, so the resumed run should create `global_step_11/`. Check the two distributed checkpoints on CPU.
 
 ```bash
 python algorithms/dr_grpo/tests/verify_checkpoints.py "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b" --steps 10 11

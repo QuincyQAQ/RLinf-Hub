@@ -20,7 +20,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
   TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-    --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
+    --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
 ) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt
 ```
 
@@ -42,7 +42,7 @@ RLOO_RUN=(python "$RLINF_REPO/examples/reasoning/main_grpo.py"
 
 ## 下载模型和数据集
 
-完成终端环境设置后，下载指定版本的公开模型和训练数据。
+完成终端环境设置后，下载指定版本的公开模型和训练数据。下载时，请将 `RLOO_TRAIN_DATA` 的文件名设为 `AReaL-boba-106k.jsonl`；使用已有本地副本时，文件名可以自定。
 
 ```bash
 hf download Qwen/Qwen2.5-Math-1.5B \
@@ -97,7 +97,7 @@ python -m pytest -q algorithms/rloo/tests/test_rloo.py
 python algorithms/rloo/tests/ray_smoke.py
 ```
 
-预期为 `33 passed, 1 skipped`，跳过的是可选 CUDA 测试。测试覆盖留一法优势、序列损失、梯度、空回答、padding 中的非有限值和原生 FSDP actor 的优势分发。两个 Ray worker 分别加载扩展并反向传播，成功后打印 `RLOO_RAY_OK`。
+预期为 `34 passed, 1 skipped`，跳过的是可选 CUDA 测试。测试覆盖留一法优势、序列损失、梯度、空回答、padding 中的非有限值和原生 FSDP actor 的优势分发。两个 Ray worker 分别加载扩展并反向传播，成功后打印 `RLOO_RAY_OK`。
 
 另在 GPU 环境执行 CUDA 损失和梯度检查：
 
@@ -105,7 +105,7 @@ python algorithms/rloo/tests/ray_smoke.py
 RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
 ```
 
-预期为 `1 passed, 33 deselected`。
+预期为 `1 passed, 34 deselected`。
 
 ### 在 CPU 上与普通 REINFORCE 对照
 

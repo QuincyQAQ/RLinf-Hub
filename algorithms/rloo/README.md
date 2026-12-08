@@ -20,7 +20,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
   TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-    --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
+    --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
 ) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/rloo/requirements.txt
 ```
 
@@ -42,7 +42,7 @@ RLOO_RUN=(python "$RLINF_REPO/examples/reasoning/main_grpo.py"
 
 ## Download the model and dataset
 
-After shell setup, download the pinned public model and training data.
+After shell setup, download the pinned public model and training data. When downloading the dataset, keep `AReaL-boba-106k.jsonl` as the filename in `RLOO_TRAIN_DATA`. An existing local copy may use any filename.
 
 ```bash
 hf download Qwen/Qwen2.5-Math-1.5B \
@@ -97,7 +97,7 @@ python -m pytest -q algorithms/rloo/tests/test_rloo.py
 python algorithms/rloo/tests/ray_smoke.py
 ```
 
-Expect `33 passed, 1 skipped` (optional CUDA test). The suite checks the leave-one-out estimator, sequence loss, gradients, empty responses, nonfinite padding, and stock FSDP advantage dispatch. Two Ray workers load the extension and run backward, then the script prints `RLOO_RAY_OK`.
+Expect `34 passed, 1 skipped` (optional CUDA test). The suite checks the leave-one-out estimator, sequence loss, gradients, empty responses, nonfinite padding, and stock FSDP advantage dispatch. Two Ray workers load the extension and run backward, then the script prints `RLOO_RAY_OK`.
 
 Run the CUDA objective and gradient check in a GPU allocation:
 
@@ -105,7 +105,7 @@ Run the CUDA objective and gradient check in a GPU allocation:
 RLOO_GPU_SMOKE=1 python -m pytest -q algorithms/rloo/tests/test_rloo.py -k gpu_objective
 ```
 
-Expect `1 passed, 33 deselected`.
+Expect `1 passed, 34 deselected`.
 
 ### CPU comparison with plain REINFORCE
 

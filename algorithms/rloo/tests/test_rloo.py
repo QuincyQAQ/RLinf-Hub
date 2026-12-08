@@ -269,6 +269,7 @@ def dispatch(cfg):
     "path,value",
     [
         ("algorithm.n_minibatches", 2),
+        ("runner.enable_dynamic_batch_size", True),
         ("algorithm.normalize_advantages", True),
         ("algorithm.loss_agg_func", "token-mean"),
         ("algorithm.use_valid_token_scale", True),

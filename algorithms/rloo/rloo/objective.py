@@ -45,11 +45,13 @@ def _check_on_policy(cfg: Mapping[str, Any]) -> None:
         "do_down_sampling", False
     ):
         raise ValueError("RLOO requires complete, unfiltered prompt groups.")
-    if (
-        isinstance(cfg, DictConfig)
-        and OmegaConf.select(cfg, "..rollout.sampling_params") is not None
-    ):
-        raise ValueError("Set sampling options in algorithm.sampling_params for RLOO.")
+    if isinstance(cfg, DictConfig):
+        if OmegaConf.select(cfg, "..runner.enable_dynamic_batch_size"):
+            raise ValueError("RLOO requires runner.enable_dynamic_batch_size=false.")
+        if OmegaConf.select(cfg, "..rollout.sampling_params") is not None:
+            raise ValueError(
+                "Set sampling options in algorithm.sampling_params for RLOO."
+            )
     sampling = cfg["sampling_params"]
     for key, value in {
         "do_sample": True,

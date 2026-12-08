@@ -241,6 +241,23 @@ def test_aggregation_rejects_incompatible_core_defaults(key: str) -> None:
         _validate_loss_agg_cfg(algorithm)
 
 
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        ("algorithm.normalize_advantages", True),
+        ("runner.enable_dynamic_batch_size", True),
+    ],
+)
+def test_registry_alias_preserves_fixed_length_recipe(path, value) -> None:
+    from rlinf.config import _validate_loss_agg_cfg
+
+    cfg = load_config()
+    cfg.algorithm.adv_type = "DR_GRPO"
+    OmegaConf.update(cfg, path, value)
+    with pytest.raises(ValueError, match=path):
+        _validate_loss_agg_cfg(cfg.algorithm)
+
+
 def test_stock_reasoning_advantage_dispatch() -> None:
     mask = torch.tensor([[True, False, False], [True, True, False]])
     advantages, returns = calculate_adv_and_returns(

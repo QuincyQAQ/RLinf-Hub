@@ -16,7 +16,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
   TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-    --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
+    --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
 ) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
 ```
 
@@ -39,7 +39,7 @@ launcher="$RLINF_REPO/examples/reasoning/main_grpo.py"
 
 ## 下载模型和数据集
 
-本地缺少资源时，下载以下固定版本。数据集命令会在指定目录写入 `AReaL-boba-106k.jsonl`。
+本地缺少资源时，下载以下固定版本。数据集命令会在指定目录写入 `AReaL-boba-106k.jsonl`。下载时，请将 `DR_GRPO_TRAIN_DATA` 的文件名设为 `AReaL-boba-106k.jsonl`；使用已有本地副本时，文件名可以自定。
 
 ```bash
 hf download Qwen/Qwen2.5-Math-1.5B \
@@ -114,14 +114,16 @@ python -m pytest -q algorithms/dr_grpo/tests
 python algorithms/dr_grpo/tests/ray_smoke.py
 ```
 
-CPU 测试预期为 `20 passed, 1 skipped`，Ray 检查最后输出 `DR_GRPO_RAY_OK`。用以下命令在 CUDA 上检查目标函数和梯度。
+CPU 测试预期为 `22 passed, 1 skipped`，Ray 检查最后输出 `DR_GRPO_RAY_OK`。用以下命令在 CUDA 上检查目标函数和梯度。
 
 ```bash
 DR_GRPO_GPU_SMOKE=1 python -m pytest -q algorithms/dr_grpo/tests -k gpu_objective
 ```
 
-CUDA 测试预期为 `1 passed, 20 deselected`。
+CUDA 测试预期为 `1 passed, 22 deselected`。
 
 ### 早期 H100 实验结果
 
 早期实验使用 Hub 提交 `71284b2`、RLinf 提交 `c663d6f` 和 SGLang `0.5.4`。单张 H100（80 GB）完成 10 步训练，并从 checkpoint 恢复到第 11 步。338 个 Adam 计数器均向前推进，339 个模型张量数值均有限且发生变化。初始模型在留出题上答对 6/32 道。第 5 步两个模型均为 9/32，第 10 步 Dr. GRPO 为 10/32、标准 GRPO 为 4/32。这次单种子对照使用早期的采样和 actor 适配代码。当前配置使用核心提交 `c554a1a` 及原生 worker。
+
+当前版本已通过 CPU 单测、双进程 Ray 检查和标准训练入口的配置解析。原生 worker 的 GPU 训练与恢复、多卡训练，以及恢复后的逐 token 采样一致性仍待验证。

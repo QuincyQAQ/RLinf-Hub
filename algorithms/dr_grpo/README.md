@@ -16,7 +16,7 @@ export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
   TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-    --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
+    --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
 ) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
 ```
 
@@ -39,7 +39,7 @@ launcher="$RLINF_REPO/examples/reasoning/main_grpo.py"
 
 ## Download the model and dataset
 
-Download the pinned public assets if they are not already available. The dataset command writes `AReaL-boba-106k.jsonl` into the selected data directory.
+Download the pinned public assets if they are not already available. The dataset command writes `AReaL-boba-106k.jsonl` into the selected data directory. When downloading the dataset, keep `AReaL-boba-106k.jsonl` as the filename in `DR_GRPO_TRAIN_DATA`. An existing local copy may use any filename.
 
 ```bash
 hf download Qwen/Qwen2.5-Math-1.5B \
@@ -114,14 +114,16 @@ python -m pytest -q algorithms/dr_grpo/tests
 python algorithms/dr_grpo/tests/ray_smoke.py
 ```
 
-Expected CPU output: `20 passed, 1 skipped`, then `DR_GRPO_RAY_OK`. To check the objective and gradients on CUDA, run the opt-in test.
+Expected CPU output: `22 passed, 1 skipped`, then `DR_GRPO_RAY_OK`. To check the objective and gradients on CUDA, run the opt-in test.
 
 ```bash
 DR_GRPO_GPU_SMOKE=1 python -m pytest -q algorithms/dr_grpo/tests -k gpu_objective
 ```
 
-Expected CUDA output: `1 passed, 20 deselected`.
+Expected CUDA output: `1 passed, 22 deselected`.
 
 ### Earlier H100 results
 
 On Hub revision `71284b2` with core `c663d6f` and SGLang `0.5.4`, a single H100 (80 GB) completed the 10-step recipe and step-11 recovery. All 338 Adam counters advanced, and all 339 saved model tensors were finite and changed. The initial model scored 6/32 on the held-out set. At step 5 both methods scored 9/32; at step 10 Dr. GRPO scored 10/32 and stock GRPO scored 4/32. This single-seed diagnostic used the previous rollout and actor adapters. The current recipe uses core `c554a1a` and the stock workers.
+
+The current version passed CPU tests, a two-worker Ray check, and config resolution through the standard training entry point. GPU training and recovery with the stock workers, multi-rank training, and token-for-token sampling equivalence after recovery remain unverified.

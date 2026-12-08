@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import torch
+from omegaconf import DictConfig, OmegaConf
 
 
 @torch.no_grad()
@@ -60,7 +61,16 @@ def build_fixed_length_mean(
     default_norm_constant: float | None = None,
 ) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
     """Reject PPO defaults that change the Dr. GRPO recipe at core config validation."""
-    if algorithm_cfg is not None and algorithm_cfg.get("adv_type") == "dr_grpo":
+    if (
+        algorithm_cfg is not None
+        and str(algorithm_cfg.get("adv_type")).lower() == "dr_grpo"
+    ):
+        if isinstance(algorithm_cfg, DictConfig) and OmegaConf.select(
+            algorithm_cfg, "..runner.enable_dynamic_batch_size"
+        ):
+            raise ValueError(
+                "Dr. GRPO requires runner.enable_dynamic_batch_size=false."
+            )
         if algorithm_cfg.get("clip_ratio_c", 3.0) is not None:
             raise ValueError("Dr. GRPO requires algorithm.clip_ratio_c=null.")
         if algorithm_cfg.get("normalize_advantages", True):

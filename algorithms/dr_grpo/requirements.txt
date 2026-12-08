@@ -1,3 +1,2 @@
-# RLinf 0.4.0, commit c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf.
-# CPU validation uses the real registries from this commit.
-# Install the official agentic environment first; no extra runtime dependencies.
+# RLinf main at c554a1a7e8616b5070a3133a5823ea1713d607d9.
+# Install the upstream agentic environment; no extra runtime dependencies.

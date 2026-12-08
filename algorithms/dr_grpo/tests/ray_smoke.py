@@ -23,21 +23,30 @@ import ray
 @ray.remote(num_cpus=1, max_calls=1)
 def run_worker() -> dict:
     import torch
-    from rlinf.algorithms.registry import get_adv_and_returns, policy_loss
+    from rlinf.algorithms.registry import (
+        calculate_adv_and_returns,
+        get_loss_agg_func,
+        policy_loss,
+    )
     from rlinf.scheduler.cluster import load_user_extension_module
 
     load_user_extension_module()
     mask = torch.tensor([[True, False, False], [True, True, True]])
-    advantages, _ = get_adv_and_returns("dr_grpo")(
-        rewards=torch.tensor([0.0, 1.0]), loss_mask=mask.T, group_size=2
+    advantages, _ = calculate_adv_and_returns(
+        task_type="reasoning",
+        adv_type="dr_grpo",
+        rewards=torch.tensor([0.0, 1.0]),
+        loss_mask=mask,
+        group_size=2,
     )
     logprobs = torch.zeros(2, 3, requires_grad=True)
     loss, _ = policy_loss(
         task_type="reasoning",
-        loss_type="dr_grpo",
+        loss_type="actor",
+        loss_agg_func=get_loss_agg_func("dr_grpo_fixed_length"),
         logprobs=logprobs,
         old_logprobs=torch.zeros_like(logprobs),
-        advantages=advantages.T,
+        advantages=advantages,
         loss_mask=mask,
         clip_ratio_low=0.2,
         clip_ratio_high=0.2,

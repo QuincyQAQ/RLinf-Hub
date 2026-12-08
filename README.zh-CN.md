@@ -77,7 +77,7 @@ RLinf-Hub/
 
 | 作品 | 论文 / 上游仓库 | 贡献者 | RLinf 版本 | 简介 |
 |---|---|---|---|---|
-| [Dr. GRPO](algorithms/dr_grpo/README.zh-CN.md) | [understand-r1-zero](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `0.4.0 (c663d6f)` | 通过 `RLINF_EXT_MODULE` 接入的单轮数学同卡 FSDP 训练扩展（10 步短测配置） |
+| [Dr. GRPO](algorithms/dr_grpo/README.zh-CN.md) | [understand-r1-zero](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `main (c554a1a)` | 通过 `RLINF_EXT_MODULE` 接入的单轮数学同卡 FSDP 训练扩展（10 步短测配置） |
 
 ### 模型（[`models/`](models/)）
 

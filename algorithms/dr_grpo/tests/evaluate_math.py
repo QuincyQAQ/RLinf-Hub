@@ -53,7 +53,7 @@ def select_rows(path, tokenizer):
 
 
 def load_model(path, checkpoint):
-    model = AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.bfloat16)
+    model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.bfloat16)
     if checkpoint:
         storage = checkpoint / "actor/dcp_checkpoint"
         metadata = dcp.FileSystemReader(storage).read_metadata().state_dict_metadata
@@ -73,6 +73,7 @@ def load_model(path, checkpoint):
 
 def main():
     args = arguments()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     tokenizer = AutoTokenizer.from_pretrained(args.model, padding_side="left")
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token

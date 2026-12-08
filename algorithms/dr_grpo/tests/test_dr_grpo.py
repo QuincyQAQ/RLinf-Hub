@@ -14,21 +14,20 @@
 
 """Formula, gradient, registry, and configuration checks using real RLinf."""
 
-import asyncio
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 import torch
 from dr_grpo import register
-from dr_grpo.config import validate_config
 from dr_grpo.objective import compute_advantages
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf, open_dict
 from rlinf.algorithms.registry import (
+    calculate_adv_and_returns,
     get_adv_and_returns,
+    get_advantage_spec,
+    get_loss_agg_func,
     get_policy_loss,
     policy_loss,
 )
@@ -49,7 +48,8 @@ def objective(
 ):
     return policy_loss(
         task_type="reasoning",
-        loss_type="dr_grpo",
+        loss_type="actor",
+        loss_agg_func=get_loss_agg_func("dr_grpo_fixed_length"),
         logprobs=logprobs,
         old_logprobs=torch.zeros_like(logprobs)
         if old_logprobs is None
@@ -81,7 +81,8 @@ def test_registration_is_idempotent_and_preserves_core() -> None:
     register()
     register()
     assert get_adv_and_returns("dr_grpo").__wrapped__ is compute_advantages
-    assert callable(get_policy_loss("dr_grpo"))
+    assert get_advantage_spec("dr_grpo").requires_group_baseline
+    assert callable(get_loss_agg_func("dr_grpo_fixed_length"))
     assert get_adv_and_returns("grpo") is original_grpo
     assert get_policy_loss("actor") is original_actor
 
@@ -205,27 +206,6 @@ def test_invalid_reward_and_mask_shapes_are_rejected() -> None:
         compute_advantages(torch.ones(4), torch.ones(3, 4), 2)
 
 
-def test_unsupported_loss_settings_are_rejected() -> None:
-    kwargs = {
-        "logprobs": torch.zeros(2, 3),
-        "old_logprobs": torch.zeros(2, 3),
-        "advantages": torch.ones(2, 3),
-        "loss_mask": torch.ones(2, 3, dtype=torch.bool),
-        "clip_ratio_low": 0.2,
-        "clip_ratio_high": 0.2,
-    }
-    loss_fn = get_policy_loss("dr_grpo")
-    for unsupported in (
-        {"task_type": "embodied"},
-        {"clip_ratio_c": 3.0},
-        {"loss_mask_ratio": torch.ones(2, 3)},
-    ):
-        with pytest.raises(NotImplementedError):
-            loss_fn(**kwargs, **unsupported)
-    with pytest.raises(ValueError, match="equal shapes"):
-        loss_fn(**{**kwargs, "old_logprobs": torch.zeros(2, 2)})
-
-
 def load_config():
     with initialize_config_dir(config_dir=str(PROJECT / "configs"), version_base="1.1"):
         return compose(config_name="qwen2.5-1.5b-dr-grpo")
@@ -235,7 +215,14 @@ def test_hydra_config_composes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DR_GRPO_MODEL_PATH", "/tmp/dr-grpo-model")
     monkeypatch.setenv("DR_GRPO_TRAIN_DATA", "/tmp/dr-grpo-train.jsonl")
     cfg = load_config()
-    validate_config(cfg)
+    assert cfg.algorithm.adv_type == "dr_grpo"
+    assert cfg.algorithm.loss_agg_func == "dr_grpo_fixed_length"
+    assert cfg.algorithm.loss_type == "actor"
+    assert cfg.algorithm.normalize_advantages is False
+    assert cfg.algorithm.clip_ratio_c is None
+    assert cfg.algorithm.use_valid_token_scale is False
+    assert cfg.runner.enable_dynamic_batch_size is False
+    assert cfg.actor.model.variable_seq_lengths is False
     resolved = OmegaConf.to_container(cfg, resolve=True)
     assert resolved["actor"]["model"]["model_path"] == "/tmp/dr-grpo-model"
     assert cfg.algorithm.sampling_params.max_new_tokens == 1024
@@ -243,207 +230,30 @@ def test_hydra_config_composes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cfg.actor.fsdp_config.save_full_model_weights is False
 
 
-@pytest.mark.parametrize(
-    "path,value",
-    [
-        ("algorithm.normalize_advantages", True),
-        ("runner.enable_dynamic_batch_size", True),
-        ("actor.model.variable_seq_lengths", True),
-        ("algorithm.kl_beta", 0.01),
-        ("algorithm.clip_ratio_c", 3.0),
-        ("actor.training_backend", "megatron"),
-        ("rollout.enforce_eager", True),
-        ("algorithm.sampling_params.max_new_tokens", 512),
-    ],
-)
-def test_incompatible_training_configs_fail_before_workers(path: str, value) -> None:
-    cfg = load_config()
-    OmegaConf.update(cfg, path, value, force_add=True)
-    with pytest.raises(ValueError):
-        validate_config(cfg)
+@pytest.mark.parametrize("key", ["clip_ratio_c", "normalize_advantages"])
+def test_aggregation_rejects_incompatible_core_defaults(key: str) -> None:
+    from rlinf.config import _validate_loss_agg_cfg
+
+    algorithm = load_config().algorithm
+    with open_dict(algorithm):
+        del algorithm[key]
+    with pytest.raises(ValueError, match=key):
+        _validate_loss_agg_cfg(algorithm)
 
 
-@pytest.mark.parametrize(
-    "path",
-    ["algorithm.clip_ratio_c", "algorithm.normalize_advantages", "runner.task_type"],
-)
-def test_missing_required_settings_fail_before_workers(path: str) -> None:
-    cfg = load_config()
-    parent, key = path.rsplit(".", 1)
-    with open_dict(cfg):
-        del OmegaConf.select(cfg, parent)[key]
-    with pytest.raises(ValueError, match=path):
-        validate_config(cfg)
-
-
-@pytest.mark.parametrize("recompute_logprobs", [True, False])
-def test_launcher_resolves_config_without_loading_model(
-    monkeypatch: pytest.MonkeyPatch, recompute_logprobs: bool
-) -> None:
-    monkeypatch.setenv("DR_GRPO_MODEL_PATH", "/tmp/dr-grpo-model")
-    monkeypatch.setenv("DR_GRPO_TRAIN_DATA", "/tmp/dr-grpo-train.jsonl")
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "dr_grpo.train",
-            "--cfg",
-            "job",
-            "--resolve",
-            f"algorithm.recompute_logprobs={str(recompute_logprobs).lower()}",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=os.environ.copy(),
-        timeout=30,
+def test_stock_reasoning_advantage_dispatch() -> None:
+    mask = torch.tensor([[True, False, False], [True, True, False]])
+    advantages, returns = calculate_adv_and_returns(
+        task_type="reasoning",
+        adv_type="dr_grpo",
+        rewards=torch.tensor([1.0, 3.0]),
+        loss_mask=mask,
+        group_size=2,
     )
-    cfg = OmegaConf.create(result.stdout)
-    assert cfg.algorithm.adv_type == "dr_grpo"
-    assert cfg.algorithm.normalize_advantages is False
-    assert cfg.rollout.return_logprobs is not recompute_logprobs
-    assert cfg.actor.model.model_path == "/tmp/dr-grpo-model"
-    assert cfg.actor.fsdp_config.save_full_model_weights is False
-
-
-def test_actor_hook_uses_real_registry_and_inherited_mask_slice(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from dr_grpo.actor import DrGRPOFSDPActor
-
-    monkeypatch.setattr("dr_grpo.actor.Worker.torch_device_type", "cpu")
-    # Initialize only the state this hook owns; model and process-group setup need a GPU.
-    actor = DrGRPOFSDPActor.__new__(DrGRPOFSDPActor)
-    actor.cfg = OmegaConf.create({"algorithm": {"group_size": 2}})
-    actor.response_len = 3
-    batch = {
-        "rewards": torch.tensor([0.0, 2.0, 10.0, 14.0]),
-        "response_mask": torch.tensor([[False, True, True, True]] * 4),
-    }
-    result = actor.compute_advantages_and_returns(batch)
-    assert result["advantages"].device.type == "cpu"
-    expected = torch.tensor([[-1.0] * 3, [1.0] * 3, [-2.0] * 3, [2.0] * 3])
-    torch.testing.assert_close(result["advantages"], expected)
-    existing = result["advantages"]
-    assert actor.compute_advantages_and_returns(result)["advantages"] is existing
-
-
-def test_actor_rejects_truncated_response_width() -> None:
-    from dr_grpo.actor import DrGRPOFSDPActor
-
-    actor = DrGRPOFSDPActor.__new__(DrGRPOFSDPActor)
-    actor.response_len = 4
-    with pytest.raises(ValueError, match="response width"):
-        actor.get_response_loss_mask(
-            {"response_mask": torch.ones(2, 3, dtype=torch.bool)}
-        )
-
-
-def test_sglang_054_two_tag_protocol_survives_repeated_weight_sync() -> None:
-    from dr_grpo.rollout import SGLang054MemoryTags
-
-    class TwoTagBackend:
-        def __init__(self):
-            self.offloaded = set()
-
-        async def offload(self, tags):
-            assert set(tags) <= {"weights", "kv_cache"}
-            assert not self.offloaded.intersection(tags)
-            self.offloaded.update(tags)
-
-        async def onload(self, tags):
-            for tag in tags:
-                self.offloaded.remove(tag)
-
-    async def repeated_sync():
-        worker = SGLang054MemoryTags()
-        worker._backend = TwoTagBackend()
-        worker._is_model_instance_entry = True
-        worker.weight_reload = "sync"
-        for _ in range(2):
-            await worker.offload_engine()
-            # Core sync_hf_weight resumes weights before loading actor tensors.
-            await worker._backend.onload(tags=["weights"])
-            await worker.onload_kv_cudagraph()
-            assert not worker._backend.offloaded
-        worker._is_model_instance_entry = False
-        await worker.offload_engine()
-        await worker.onload_kv_cudagraph()
-        assert not worker._backend.offloaded
-
-    asyncio.run(repeated_sync())
-
-
-def test_configured_rollout_seed_reaches_engine_args() -> None:
-    from dr_grpo.rollout import SGLangSeedMixin
-
-    class CoreArgs:
-        def _build_server_args(self):
-            return {"random_seed": 7, "tp_size": 1}
-
-    class Worker(SGLangSeedMixin, CoreArgs):
-        _cfg_rollout = OmegaConf.create({"sglang": {"random_seed": 340771286}})
-
-        def log_info(self, message):
-            self.seed_log = message
-
-    worker = Worker()
-    assert worker._build_server_args() == {"random_seed": 340771286, "tp_size": 1}
-    assert worker.seed_log == "DR_GRPO_EFFECTIVE_ROLLOUT_SEED=340771286"
-
-
-@pytest.mark.parametrize("sglang_version", ["0.5.4", "0.5.5"])
-@pytest.mark.parametrize("seed", [340771286, None])
-def test_rollout_factory_forwards_seed_across_sglang_versions(
-    monkeypatch: pytest.MonkeyPatch, sglang_version: str, seed: int | None
-) -> None:
-    from dr_grpo import rollout
-
-    class CoreWorker:
-        def _build_server_args(self):
-            return {"random_seed": 7, "tp_size": 1}
-
-        def log_info(self, message):
-            self.seed_log = message
-
-        async def offload_engine(self):
-            pass
-
-    monkeypatch.setattr(
-        "rlinf.workers.rollout.utils.get_rollout_backend_worker", lambda _: CoreWorker
+    assert returns is None
+    torch.testing.assert_close(
+        advantages, torch.tensor([[-1.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
     )
-    monkeypatch.setattr(rollout, "version", lambda _: sglang_version)
-    cfg = OmegaConf.create(
-        {"rollout": {"rollout_backend": "sglang", "sglang": {"random_seed": seed}}}
-    )
-    worker_cls = rollout.get_rollout_worker(cfg)
-    worker = worker_cls()
-    worker._cfg_rollout = cfg.rollout
-    expected = seed if seed is not None else 7
-    assert worker._build_server_args() == {"random_seed": expected, "tp_size": 1}
-    assert worker.seed_log == f"DR_GRPO_EFFECTIVE_ROLLOUT_SEED={expected}"
-    if sglang_version == "0.5.4":
-        assert issubclass(worker_cls, rollout.SGLang054MemoryTags)
-    else:
-        assert worker_cls.offload_engine is CoreWorker.offload_engine
-
-
-def test_rollout_factory_preserves_other_backends(monkeypatch: pytest.MonkeyPatch):
-    from dr_grpo import rollout
-
-    class CoreWorker:
-        pass
-
-    monkeypatch.setattr(
-        "rlinf.workers.rollout.utils.get_rollout_backend_worker", lambda _: CoreWorker
-    )
-
-    def unexpected_version_lookup(_):
-        raise AssertionError("Other backends must not require SGLang to be installed.")
-
-    monkeypatch.setattr(rollout, "version", unexpected_version_lookup)
-    cfg = OmegaConf.create({"rollout": {"rollout_backend": "vllm"}})
-    assert rollout.get_rollout_worker(cfg) is CoreWorker
 
 
 def test_gpu_objective_matches_cpu_reference_and_updates() -> None:

@@ -1,186 +1,127 @@
-# RLinf 上的 Dr. GRPO
+# RLinf 的 Dr. GRPO
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-本扩展在 RLinf `0.4.0`（commit `c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf`）上实现 [Dr. GRPO](https://github.com/sail-sg/understand-r1-zero) 单轮数学推理训练，通过 `RLINF_EXT_MODULE` 注册 `adv_type: dr_grpo` 和 `loss_type: dr_grpo`，并提供同卡部署的 FSDP 训练入口。
+本配置在 RLinf 中用 [Dr. GRPO](https://github.com/sail-sg/understand-r1-zero) 训练 Qwen2.5-Math-1.5B，处理单轮数学题。训练使用 RLinf 的标准推理训练入口和同卡 FSDP actor，针对 `main` 提交 `c554a1a7e8616b5070a3133a5823ea1713d607d9`。
 
-## 支持范围
-
-优势估计只减去同一题目各回答的平均奖励，不除以标准差。策略损失使用 PPO 裁剪，将有效 token 的损失之和除以 `B * L_max`；`B` 是回答数量，`L_max` 是补齐后的固定回答长度。默认配置不设置 `algorithm.clip_log_ratio_min` 和 `algorithm.clip_log_ratio_max`，设置任一参数都会在取指数前额外裁剪对数概率比，从而改变目标函数。公式参照[官方实现](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308)。
-
-- **已支持**：单节点同卡部署的 FSDP 与定长补齐（padded）张量，每个 actor rank 接收完整的题目分组。
-- **暂不支持**：多轮 agent、Megatron、分离部署、变长打包、优势白化、KL 惩罚和熵奖励。
-
-请通过 `python -m dr_grpo.train` 启动训练，该入口会自动处理 RLinf `0.4.0` 的自定义优势适配、各版本 SGLang 的 rollout 种子透传，以及 SGLang `0.5.4` 的权重与 KV 缓存卸载兼容。真实模型 GPU 验证仅覆盖 SGLang `0.5.4`。
+优势估计函数 `dr_grpo` 从每个回答的奖励中减去同一道题的回答组均值，保留原有奖励尺度。RLinf 的 PPO actor 损失通过 `dr_grpo_fixed_length` 对有效 token 的损失求和，再除以 `B × L_max`。批次内的 `B` 个回答全部计入分母，包括空回答，计算方式见[参考实现](https://github.com/sail-sg/understand-r1-zero/blob/dfca49dd460ee7cc8e4a5a162c876a7fd6993b87/train_zero_math.py#L286-L308)。各批次大小相同，回答补齐到固定长度，同一道题的回答保持完整分组。配置关闭优势白化、KL 惩罚和熵奖励。
 
 ## 安装
 
-环境要求：x86-64 Linux 主机，已安装 CUDA 12.8、C/C++ 工具链、CMake、Git 和 curl。如果只有 RLinf-Hub 仓库，先在 RLinf-Hub 根目录运行一次 `git clone https://github.com/RLinf/RLinf.git ../RLinf`；如果 RLinf 源码在其他位置，先将 `RLINF_REPO` 设为其绝对路径。
-
-在 RLinf-Hub 根目录执行以下命令，安装 RLinf `0.4.0` 与扩展依赖（`--no-root` 跳过系统包安装，由主机提供；`TEST_BUILD=1` 跳过本 FSDP 配置不需要的 Megatron 原生扩展构建）。
+准备 x86-64 Linux 主机、支持 CUDA 12.9 或 13.0 的 NVIDIA 驱动及工具链、编译器、CMake、Git 和 curl。在 Hub 根目录可用 `git clone https://github.com/RLinf/RLinf.git ../RLinf` 获取 RLinf。已有本地仓库时，将 `RLINF_REPO` 设为其绝对路径。固定提交的安装脚本为本配置选择 SGLang `0.5.12.post1`、PyTorch `2.11.0` 和 Transformers `5.6.1`。
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 (
   cd "$RLINF_REPO" &&
-  git checkout c663d6f32ecc251ce5c16ca7b09a86a5544bdbdf &&
+  git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
   TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
-    --sglang 0.5.4 --transformers 4.57.1 --no-flash-attn --no-apex --no-root
+    --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
 ) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
 ```
 
-## 设置终端环境
+## 配置终端环境
 
-下载、训练和验证前，先在 Hub 根目录执行以下命令；新开终端或申请到 GPU 资源后也需使用同一 RLinf 路径重新执行。如果调度器（如 Slurm）已设置 `CUDA_VISIBLE_DEVICES`，保持不变即可。默认 Hydra 配置直接读取 `DR_GRPO_MODEL_PATH`、`DR_GRPO_TRAIN_DATA` 和 `DR_GRPO_OUTPUT_DIR`，本地已有文件时可直接指向对应路径。
+在每个新终端中，先进入 Hub 根目录，执行以下命令，再下载资源、训练或测试。已导出的模型、数据和输出路径优先于默认值。
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 source "$RLINF_REPO/.venv/bin/activate"
 export PYTHONPATH="$PWD/algorithms/dr_grpo${PYTHONPATH:+:$PYTHONPATH}"
 export RLINF_EXT_MODULE=dr_grpo
-export DR_GRPO_MODEL_PATH="$PWD/outputs/dr_grpo_assets/model"
-export DR_GRPO_TRAIN_DATA="$PWD/outputs/dr_grpo_assets/data/AReaL-boba-106k.jsonl"
-export DR_GRPO_OUTPUT_DIR="$PWD/outputs/dr_grpo"
-python -c "from dr_grpo import register; register(); print('dr_grpo registered')"
+export DR_GRPO_MODEL_PATH="${DR_GRPO_MODEL_PATH:-$PWD/outputs/dr_grpo_assets/model}"
+export DR_GRPO_TRAIN_DATA="${DR_GRPO_TRAIN_DATA:-$PWD/outputs/dr_grpo_assets/data/AReaL-boba-106k.jsonl}"
+export DR_GRPO_OUTPUT_DIR="${DR_GRPO_OUTPUT_DIR:-$PWD/outputs/dr_grpo}"
+config_dir="$PWD/algorithms/dr_grpo/configs"
+recipe=qwen2.5-1.5b-dr-grpo
+launcher="$RLINF_REPO/examples/reasoning/main_grpo.py"
 ```
 
-预期输出为 `dr_grpo registered`。后续命令继续在这个终端中运行。
+## 下载模型和数据集
 
-## 下载模型与数据集
-
-将指定版本的公开模型和数据集下载到已被 Git 忽略的 `outputs/` 目录。
+本地缺少资源时，下载以下固定版本。数据集命令会在指定目录写入 `AReaL-boba-106k.jsonl`。
 
 ```bash
 hf download Qwen/Qwen2.5-Math-1.5B \
-  --revision 4a83ca6e4526a4f2da3aa259ec36c259f66b2ab2 \
-  --local-dir "$DR_GRPO_MODEL_PATH"
-hf download --repo-type dataset inclusionAI/AReaL-boba-Data \
-  AReaL-boba-106k.jsonl --revision 1799c00be3f1216ab55a5cae3562d654dbfd7d82 \
-  --local-dir "$(dirname "$DR_GRPO_TRAIN_DATA")"
+  --revision 4a83ca6e4526a4f2da3aa259ec36c259f66b2ab2 --local-dir "$DR_GRPO_MODEL_PATH"
+hf download --repo-type dataset inclusionAI/AReaL-boba-Data AReaL-boba-106k.jsonl \
+  --revision 1799c00be3f1216ab55a5cae3562d654dbfd7d82 --local-dir "$(dirname "$DR_GRPO_TRAIN_DATA")"
 ```
 
 ## 运行训练
 
-默认 Hydra 配置为 [`configs/qwen2.5-1.5b-dr-grpo.yaml`](configs/qwen2.5-1.5b-dr-grpo.yaml)。设置好终端环境后，先在 CPU 上检查展开结果，再启动 GPU worker。
+在 CPU 上查看[完整 Hydra 配置](configs/qwen2.5-1.5b-dr-grpo.yaml)。输出应包含 `adv_type: dr_grpo`、`loss_type: actor` 和 `loss_agg_func: dr_grpo_fixed_length`。
 
 ```bash
-python -m dr_grpo.train --cfg job --resolve
+python "$launcher" --config-path "$config_dir" --config-name "$recipe" --cfg job --resolve
 ```
 
-预期输出包含 `adv_type: dr_grpo`、`loss_type: dr_grpo`、`return_logprobs: false` 和 `save_full_model_weights: false`。
-
-需要一张至少 48 GB 显存的 GPU 和 4 个可用 CPU 核心。在该主机设置好终端环境后，定义下方的 shell 函数，用于启动独立的 Ray head、透传 Hydra 参数，并在退出时清理自建的 Ray 实例和临时目录。
+在一张 GPU 上完成采样和训练。每步从前 256 行数据中抽取 8 道题，每题生成 4 个回答。题干限长 512 个 token，回答统一补齐到 1,024 个 token。actor 和数据加载器的种子均为 `1234`，引擎种子由原生 SGLang worker 选择。
 
 ```bash
-run_dr_grpo() {
-  python - "$@" <<'PYTHON'
-import subprocess
-import sys
-import tempfile
-import os
-import ray
-
-with tempfile.TemporaryDirectory(prefix="drg-", dir="/tmp") as directory:
-    try:
-        context = ray.init(address="local", num_cpus=4, num_gpus=1,
-                           include_dashboard=False, object_store_memory=1024**3,
-                           _temp_dir=directory)
-        env = dict(os.environ, RAY_ADDRESS=context.address_info["gcs_address"])
-        subprocess.run([sys.executable, "-m", "dr_grpo.train", *sys.argv[1:]],
-                       env=env, check=True)
-    finally:
-        ray.shutdown()
-PYTHON
-}
+python "$launcher" --config-path "$config_dir" --config-name "$recipe"
 ```
 
-调用函数启动训练。
+训练完成时输出 `Step limit given by max_steps=10 reached`。`save_interval: 5` 会在 `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/` 下保存 `global_step_5/` 和 `global_step_10/`。另起进程加载第 10 步的 checkpoint，完成第 11 步更新。
 
 ```bash
-run_dr_grpo
-```
-
-配置读取数据集前 256 行，最多更新 10 次。每次 rollout 包含 8 道题，每题采样 4 个回答；prompt 上限为 512 token，固定回答长度为 1,024 token。actor 和数据种子为 `1234`，rollout 种子为 `340771286`，学习率为 `1e-6`。
-
-预期完成信号是 `Step limit given by max_steps=10 reached. Stopping run`，以及 `$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10/`，其中包含 `actor/` 和 `data/`。checkpoint 使用 RLinf 的分布式格式，默认不额外导出完整模型权重。
-
-从该 checkpoint 恢复并继续更新一步时，使用相同的终端环境和 shell 函数。新开终端后，先重新设置终端环境、定义函数，再执行以下命令。
-
-```bash
-run_dr_grpo runner.max_steps=11 \
+python "$launcher" --config-path "$config_dir" --config-name "$recipe" runner.max_steps=11 \
   "runner.resume_dir=$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10"
 ```
 
-预期日志显示从第 10 步恢复，并生成 `global_step_11/`。
-
-调整序列长度时，需保持 `runner.seq_length - data.max_prompt_length`、`actor.model.encoder_seq_length - data.max_prompt_length` 和 `algorithm.sampling_params.max_new_tokens` 相等。
-
-## 验证
-
-设置好终端环境后，在 Hub 根目录运行离线 CPU 单元测试。
-
-```bash
-python -m pytest -q algorithms/dr_grpo/tests/test_dr_grpo.py
-```
-
-预期结果为 `40 passed, 1 skipped`，CUDA 测试需显式启用。测试覆盖参考损失与梯度、旧策略对数概率非零时的裁剪行为、组均值基线、mask、microbatch 与 rank 平均、真实注册接口、actor 适配、Hydra 配置、缺失或不支持的设置，以及不同版本的 rollout 行为。
-
-在两个 CPU Ray 进程中检查扩展加载和反向传播。
-
-```bash
-python algorithms/dr_grpo/tests/ray_smoke.py
-```
-
-预期输出包含两个不同的进程 ID，最后为 `DR_GRPO_RAY_OK`。
-
-有可用 GPU 时，在相同环境中运行可选的 CUDA 目标函数检查。
-
-```bash
-DR_GRPO_GPU_SMOKE=1 python -m pytest -q \
-  algorithms/dr_grpo/tests/test_dr_grpo.py -k gpu_objective
-```
-
-预期结果为 `1 passed, 40 deselected`。该测试将损失和梯度与 CPU 参考结果对照，并检查优化器更新，不加载语言模型。
-
-### 验证记录
-
-在单张 H100（80 GB）上使用上文固定版本的 Qwen2.5-Math-1.5B 完成验证。环境为 Python `3.11.14`、PyTorch `2.8.0`、SGLang `0.5.4` 和 Transformers `4.57.1`。
-
-| 检查项 | 结果 |
-|---|---|
-| 新装环境测试 | CPU 测试 `40 passed, 1 skipped`；两个 CPU Ray 进程返回 `DR_GRPO_RAY_OK`；CUDA 损失和梯度检查 `1 passed, 40 deselected` |
-| 训练与恢复 | 完成 10 次更新，另起进程加载第 10 步断点，完成第 11 次更新。两个进程中的 SGLang 引擎实际种子均为 `340771286`。 |
-| 断点内容 | 全部 338 个 Adam 步数计数器和数据批次计数均从 10 增至 11。339 个模型参数张量均为有限值，其中 339 个发生变化。 |
-
-恢复完成后，在 Hub 根目录用 CPU 核对前后两个断点。
+日志应显示 `Setting global step to 10` 和第 11 步完成信息。随后可用 CPU 检查两个分布式 checkpoint。
 
 ```bash
 python algorithms/dr_grpo/tests/verify_checkpoints.py "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b" --steps 10 11
 ```
 
-### 数学留出题对照
+通过时会输出 `Steps 10 -> 11; dataloader and … Adam counters agree.`，以及模型中数值有限的张量个数和发生变化的张量个数。
 
-Dr. GRPO 和 RLinf 自带的 GRPO 使用相同的模型、数据、批次设置、优化器和种子，各训练 10 步。基线使用 RLinf 的 GRPO 优势估计、actor 损失和优势归一化。跳过 JSONL 的前 5,000 行，从后续数据中顺序取 32 道不超过 512 个 token 的题。按统一空白字符后的题干去重，同时排除与训练所用前 256 行重复的题。每个模型对每道题贪心生成一次，最多生成 1,024 个新 token。评分使用 RLinf 的数学验证器和数据集参考答案。
+## 与标准 GRPO 对比
 
-| 已完成更新数 | Dr. GRPO 答对数（共 32 题） | GRPO 答对数（共 32 题） |
-|---:|---:|---:|
-| 0（同一初始模型） | 6 | 6 |
-| 5 | 9 | 9 |
-| 10 | 10 | 4 |
-
-第 10 步两个模型共同答对 4 道，另有 6 道仅 Dr. GRPO 答对。本次对照仅覆盖一个训练种子和同一数据集中的少量留出题。更广泛的任务表现、多 rank 训练，以及断点恢复后采样结果与未中断运行的一致性仍待验证。
-
-在同一个 Hub 终端启动标准 GRPO 对照。此命令会建立独立的 Ray 实例，使用相同的 SGLang 采样种子。基线断点保存在 `$DR_GRPO_OUTPUT_DIR/grpo-baseline/checkpoints/`。
+基线使用相同的模型、数据集、批次大小和更新步数，采用 RLinf 的 GRPO 优势估计、优势归一化和按 token 取平均的损失。结果保存在独立目录 `$DR_GRPO_OUTPUT_DIR/grpo-baseline/`。
 
 ```bash
-python algorithms/dr_grpo/tests/grpo_baseline.py
+python "$launcher" --config-path "$config_dir" --config-name "$recipe" \
+  algorithm.adv_type=grpo algorithm.normalize_advantages=true \
+  algorithm.loss_agg_func=token-mean runner.experiment_name=grpo-baseline
 ```
 
-在 Hub 根目录运行以下命令可评测第 10 步断点。评测初始模型时省略 `--checkpoint`，并将输出改为 `heldout-base.json`。评测基线时，改用同一输出目录下的 `grpo-baseline/checkpoints/global_step_10`，并将输出改为 `heldout-grpo-step10.json`。输出的 JSON 包含每道题的数据行号、题干哈希、模型回答和评分。
+预期输出为 `Step limit given by max_steps=10 reached`，并生成第 5 步和第 10 步的 checkpoint。在 CUDA GPU 上用相同的 32 道留出题评测初始模型和两个训练版本。所有 JSON 报告写入 `$DR_GRPO_OUTPUT_DIR/`。
 
 ```bash
-python algorithms/dr_grpo/tests/evaluate_math.py \
-  --model "$DR_GRPO_MODEL_PATH" --dataset "$DR_GRPO_TRAIN_DATA" \
-  --checkpoint "$DR_GRPO_OUTPUT_DIR/dr-grpo-qwen2.5-math-1.5b/checkpoints/global_step_10" \
-  --output "$DR_GRPO_OUTPUT_DIR/heldout-step10.json"
+python algorithms/dr_grpo/tests/evaluate_math.py --model "$DR_GRPO_MODEL_PATH" \
+  --dataset "$DR_GRPO_TRAIN_DATA" --output "$DR_GRPO_OUTPUT_DIR/heldout-base.json"
+for experiment in dr-grpo-qwen2.5-math-1.5b grpo-baseline; do
+  for step in 5 10; do
+    python algorithms/dr_grpo/tests/evaluate_math.py --model "$DR_GRPO_MODEL_PATH" \
+      --dataset "$DR_GRPO_TRAIN_DATA" \
+      --checkpoint "$DR_GRPO_OUTPUT_DIR/$experiment/checkpoints/global_step_$step" \
+      --output "$DR_GRPO_OUTPUT_DIR/heldout-$experiment-step$step.json"
+  done
+done
 ```
+
+从数据集第 5,001 行起，依次选取 32 道长度不超过 512 个 token 的题。统一题干中的空白字符后去重，并排除与训练所用前 256 行重复的题。每个模型对每题用贪心解码生成最多 1,024 个新 token，交由 RLinf 的数学验证器评分。完成后输出 `Scored 32 questions` 和答对题数。JSON 文件记录题目行号、题干哈希、回答及得分。
+
+## 验证
+
+完成终端环境配置后，在 Hub 根目录运行离线梯度和注册测试，再检查两个 Ray 进程中的扩展加载。环境中缺少 pytest 时先安装。
+
+```bash
+python -m pip install pytest
+python -m pytest -q algorithms/dr_grpo/tests
+python algorithms/dr_grpo/tests/ray_smoke.py
+```
+
+CPU 测试预期为 `20 passed, 1 skipped`，Ray 检查最后输出 `DR_GRPO_RAY_OK`。用以下命令在 CUDA 上检查目标函数和梯度。
+
+```bash
+DR_GRPO_GPU_SMOKE=1 python -m pytest -q algorithms/dr_grpo/tests -k gpu_objective
+```
+
+CUDA 测试预期为 `1 passed, 20 deselected`。
+
+### 早期 H100 实验结果
+
+早期实验使用 Hub 提交 `71284b2`、RLinf 提交 `c663d6f` 和 SGLang `0.5.4`。单张 H100（80 GB）完成 10 步训练，并从 checkpoint 恢复到第 11 步。338 个 Adam 计数器均向前推进，339 个模型张量数值均有限且发生变化。初始模型在留出题上答对 6/32 道。第 5 步两个模型均为 9/32，第 10 步 Dr. GRPO 为 10/32、标准 GRPO 为 4/32。这次单种子对照使用早期的采样和 actor 适配代码。当前配置使用核心提交 `c554a1a` 及原生 worker。

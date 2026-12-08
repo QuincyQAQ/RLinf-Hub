@@ -14,6 +14,7 @@
 
 """Group-mean advantages and a fixed-length clipped policy objective."""
 
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import torch
@@ -47,54 +48,21 @@ def compute_advantages(
     return torch.where(loss_mask, advantages, 0.0), None
 
 
-def fixed_length_mean(
-    values: torch.Tensor,
-    mask: torch.Tensor,
-    loss_mask_ratio: torch.Tensor | None = None,
-) -> torch.Tensor:
-    """Divide the masked token sum by B * L_max, including padded positions."""
-    return torch.where(mask, values, 0.0).sum() / values.numel()
+def fixed_length_mean(values: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Reduce PPO token losses over the full padded batch, including empty rows."""
+    from rlinf.utils.utils import sequence_masked_sum
+
+    return sequence_masked_sum(values, mask).sum() / values.numel()
 
 
-def compute_policy_loss(
-    logprobs: torch.Tensor,
-    old_logprobs: torch.Tensor,
-    advantages: torch.Tensor,
-    loss_mask: torch.Tensor,
-    clip_ratio_low: float,
-    clip_ratio_high: float,
-    task_type: str = "reasoning",
-    clip_ratio_c: float | None = None,
-    loss_agg_func: Any = None,
-    **kwargs: Any,
-) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-    """Use RLinf's PPO clipping with the Dr. GRPO fixed-length denominator.
-
-    All inputs have shape [B, L_max]. The launcher keeps L_max fixed across
-    updates and disables both dynamic packing and subsequent whitening.
-    """
-    from rlinf.algorithms.losses import compute_ppo_actor_loss
-
-    if task_type != "reasoning":
-        raise NotImplementedError("Dr. GRPO supports single-turn reasoning only.")
-    if logprobs.ndim != 2 or logprobs.numel() == 0:
-        raise ValueError("Expected nonempty dense [B, L_max] logprobs.")
-    if any(x.shape != logprobs.shape for x in (old_logprobs, advantages, loss_mask)):
-        raise ValueError("Expected logprobs, advantages, and mask with equal shapes.")
-    if loss_mask.dtype != torch.bool:
-        raise ValueError("Expected a boolean loss_mask.")
-    if clip_ratio_c is not None:
-        raise NotImplementedError("Dr. GRPO uses PPO clipping without dual clipping.")
-    if kwargs.get("loss_mask_ratio") is not None:
-        raise NotImplementedError("Dr. GRPO requires uniform completion weights.")
-    return compute_ppo_actor_loss(
-        logprobs=logprobs,
-        old_logprobs=old_logprobs,
-        advantages=advantages,
-        loss_mask=loss_mask,
-        clip_ratio_low=clip_ratio_low,
-        clip_ratio_high=clip_ratio_high,
-        clip_ratio_c=None,
-        loss_agg_func=fixed_length_mean,
-        **kwargs,
-    )
+def build_fixed_length_mean(
+    algorithm_cfg: Mapping[str, Any] | None = None,
+    default_norm_constant: float | None = None,
+) -> Callable[[torch.Tensor, torch.Tensor], torch.Tensor]:
+    """Reject PPO defaults that change the Dr. GRPO recipe at core config validation."""
+    if algorithm_cfg is not None and algorithm_cfg.get("adv_type") == "dr_grpo":
+        if algorithm_cfg.get("clip_ratio_c", 3.0) is not None:
+            raise ValueError("Dr. GRPO requires algorithm.clip_ratio_c=null.")
+        if algorithm_cfg.get("normalize_advantages", True):
+            raise ValueError("Dr. GRPO requires algorithm.normalize_advantages=false.")
+    return fixed_length_mean

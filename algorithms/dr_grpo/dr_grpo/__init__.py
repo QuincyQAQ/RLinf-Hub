@@ -16,10 +16,10 @@
 
 
 def register() -> None:
-    """Register the advantage and policy loss in each process."""
-    from rlinf.algorithms.registry import register_advantage, register_policy_loss
+    """Register the group baseline and fixed-width aggregation in this process."""
+    from rlinf.algorithms.registry import register_advantage, register_loss_agg
 
-    from .objective import compute_advantages, compute_policy_loss
+    from .objective import build_fixed_length_mean, compute_advantages
 
-    register_advantage("dr_grpo")(compute_advantages)
-    register_policy_loss("dr_grpo")(compute_policy_loss)
+    register_advantage("dr_grpo", requires_group_baseline=True)(compute_advantages)
+    register_loss_agg("dr_grpo_fixed_length", factory=True)(build_fixed_length_mean)

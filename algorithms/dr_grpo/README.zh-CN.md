@@ -8,17 +8,20 @@
 
 ## 安装
 
-准备 x86-64 Linux 主机、支持 CUDA 12.9 或 13.0 的 NVIDIA 驱动及工具链、编译器、CMake、Git 和 curl。在 Hub 根目录可用 `git clone https://github.com/RLinf/RLinf.git ../RLinf` 获取 RLinf。已有本地仓库时，将 `RLINF_REPO` 设为其绝对路径。固定提交的安装脚本为本配置选择 SGLang `0.5.12.post1`、PyTorch `2.11.0` 和 Transformers `5.6.1`。
+准备 glibc 2.34 或更高版本的 x86-64 Linux 主机、支持 CUDA 12.9 或 13.0 的 NVIDIA 驱动及工具链、编译器、CMake、Git 和 curl。确保 `PATH` 上有 `uv`，或提供 `pip` 供安装脚本安装 `uv`。在 Hub 根目录可用 `git clone https://github.com/RLinf/RLinf.git ../RLinf` 获取 RLinf。已有本地仓库时，将 `RLINF_REPO` 设为其绝对路径。固定提交的安装脚本为本配置选择 SGLang `0.5.12.post1`、PyTorch `2.11.0` 和 Transformers `5.6.1`。
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
 (
   cd "$RLINF_REPO" &&
   git checkout c554a1a7e8616b5070a3133a5823ea1713d607d9 &&
-  TEST_BUILD=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
+  TEST_BUILD=1 UNINSTALL_FA4=1 bash requirements/install.sh agentic --install-rlinf --engine sglang \
     --python 3.11 --sglang 0.5.12.post1 --no-flash-attn --no-apex --no-root
-) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt
+) && "$RLINF_REPO/.venv/bin/python" -m pip install -r algorithms/dr_grpo/requirements.txt && \
+  "$RLINF_REPO/.venv/bin/python" -m pip uninstall -y sgl-deep-gemm
 ```
+
+FSDP actor 使用 PyTorch 缩放点积注意力（SDPA），SGLang 使用 Triton 采样。本 bf16 配置无需 DeepGEMM。在 H100 上，可选包 `sgl-deep-gemm==0.1.0` 会向 Python 模块注册表写入非模块对象，导致固定版本的 RLinf 无法加载 SGLang。上面的卸载命令仅作用于本配置的虚拟环境。
 
 ## 配置终端环境
 
@@ -122,8 +125,20 @@ DR_GRPO_GPU_SMOKE=1 python -m pytest -q algorithms/dr_grpo/tests -k gpu_objectiv
 
 CUDA 测试预期为 `1 passed, 22 deselected`。
 
+### 原生入口的 H100 实测
+
+Hub 提交 `f68fabc` 在核心提交 `c554a1a` 上使用单张 H100（80 GB）完成 10 步训练。另起进程加载第 10 步的 checkpoint 后，训练推进至第 11 步。数据加载位置与全部 338 个 Adam 计数器均向前推进，339 个模型张量均为有限值且全部发生变化。运行环境为 Python 3.11.14、PyTorch `2.11.0+cu130`、SGLang `0.5.12.post1` 和 Transformers `5.6.1`，离线测试与可选 CUDA 梯度测试均已通过。
+
+本次实测分阶段安装了依赖。上面的最终安装命令尚待在全新环境中从头验证。
+
+| 模型状态 | Dr. GRPO | 标准 GRPO |
+|---|---:|---:|
+| 初始模型 | 6/32 | 6/32 |
+| 第 5 步 | 6/32 | 8/32 |
+| 第 10 步 | 10/32 | 10/32 |
+
+各单元格均为同一批 32 道题按相同顺序评分后的答对数。两次训练的 actor 和数据加载器均使用种子 1234。原生 SGLang worker 分别选择了不同的引擎种子（Dr. GRPO 为 `724962895`，标准 GRPO 为 `1004744988`），因此这组小样本结果无法单独衡量算法的影响。 多卡训练和恢复后的逐 token 采样一致性仍待验证。
+
 ### 早期 H100 实验结果
 
 早期实验使用 Hub 提交 `71284b2`、RLinf 提交 `c663d6f` 和 SGLang `0.5.4`。单张 H100（80 GB）完成 10 步训练，并从 checkpoint 恢复到第 11 步。338 个 Adam 计数器均向前推进，339 个模型张量数值均有限且发生变化。初始模型在留出题上答对 6/32 道。第 5 步两个模型均为 9/32，第 10 步 Dr. GRPO 为 10/32、标准 GRPO 为 4/32。这次单种子对照使用早期的采样和 actor 适配代码。当前配置使用核心提交 `c554a1a` 及原生 worker。
-
-当前版本已通过 CPU 单测、双进程 Ray 检查和标准训练入口的配置解析。原生 worker 的 GPU 训练与恢复、多卡训练，以及恢复后的逐 token 采样一致性仍待验证。

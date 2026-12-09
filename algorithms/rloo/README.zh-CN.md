@@ -12,7 +12,15 @@
 
 ## 安装
 
-在 x86-64 Linux 上安装，需 glibc 2.34 或更高版本，以及兼容 CUDA 12.9 或 13.0 的 GPU 环境。准备 Git、curl、CMake 和 C/C++ 工具链。确保 `PATH` 上有 `uv`，或提供 `pip` 供安装脚本安装 `uv`。在 RLinf-Hub 根目录，若尚无核心仓库，先执行 `git clone https://github.com/RLinf/RLinf.git ../RLinf`。已有仓库时可将 `RLINF_REPO` 指向其绝对路径。使用核心仓库为 SGLang `0.5.12.post1` 指定的依赖版本。
+在 x86-64 Linux 上安装，需 glibc 2.34 或更高版本，以及兼容 CUDA 12.9 或 13.0 的 GPU 环境。准备 Git、curl、CMake 和 C/C++ 工具链。确保 `PATH` 上有 `uv`，或提供 `pip` 供安装脚本安装 `uv`。
+
+如果还没有 RLinf 核心仓库，请在 RLinf-Hub 根目录执行以下命令。
+
+```bash
+git clone https://github.com/RLinf/RLinf.git ../RLinf
+```
+
+如果核心仓库位于其他位置，请将 `RLINF_REPO` 设为其绝对路径。在 RLinf-Hub 根目录执行以下命令，安装 SGLang `0.5.12.post1` 的固定版本依赖及 RLOO 扩展依赖。
 
 ```bash
 export RLINF_REPO="${RLINF_REPO:-$PWD/../RLinf}"
@@ -128,5 +136,7 @@ python -m pytest -q -s algorithms/rloo/tests/test_rloo.py::test_binary_policy_gr
 ### 实测范围
 
 Hub 提交 `fb91057` 在核心提交 `c554a1a` 上用一张 H100（80 GB）完成了两步训练。另起进程加载第 2 步的 checkpoint 后，训练推进至第 3 步。检查脚本确认数据加载位置向前推进，338 个 Adam 计数器均与步数一致，339 个模型张量均为有限值且全部发生变化。运行环境为 Python 3.11.14、PyTorch `2.11.0+cu130`、SGLang `0.5.12.post1` 和 Transformers `5.6.1`，使用原生 FSDP actor 和 SDPA。同一环境也通过了离线测试和可选 CUDA 梯度测试。
+
+在 H100 上验证核心提交 `c554a1a` 时，我们分阶段更新了已有环境。最终安装命令尚待在全新环境中从头验证。
 
 双进程 CPU Ray 检查和标准训练入口的配置检查均已通过。较早版本（Hub `d8153c9`、核心 `c663d6f`、SGLang `0.5.4`）使用已有环境完成了第 2 步至第 3 步的恢复，同版本的全新环境另行通过了 CPU、Ray 和 CUDA 检查。数学留出集准确率、多卡行为和论文规模的 RLHF 效果仍待验证。

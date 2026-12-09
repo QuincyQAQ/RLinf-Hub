@@ -89,7 +89,7 @@ RLinf-Hub/
 
 | 作品 | 论文 / 上游仓库 | 贡献者 | RLinf 版本 | 简介 |
 |---|---|---|---|---|
-| *欢迎贡献* | 见 [Issue #1943](https://github.com/RLinf/RLinf/issues/1943) | — | — | GPU 并行仿真器、操作与人形基准、具身与智能体 RL 环境 |
+| [SO101PickCube](envs/mujoco_playground/README.zh-CN.md) | [MuJoCo Playground](https://github.com/google-deepmind/mujoco_playground) | [@Andzy324](https://github.com/Andzy324) | `0.3.0` | 用单个 RLinf worker 在 CPU 或 MuJoCo Warp 上运行状态观测 PPO |
 
 ### 真机机器人（[`robots/`](robots/)）
 

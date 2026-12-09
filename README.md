@@ -77,6 +77,7 @@ Each entry is self-contained inside `<category>/<project_name>/`:
 
 | Work | Paper / Upstream | Contributor | RLinf Version | Summary |
 |---|---|---|---|---|
+| [Dr. GRPO](algorithms/dr_grpo/) | [understand-r1-zero](https://github.com/sail-sg/understand-r1-zero) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `main (c554a1a)` | Single-turn math colocated FSDP training via `RLINF_EXT_MODULE` (10-step smoke recipe) |
 | [RLOO](algorithms/rloo/) | [Ahmadian et al., ACL 2024](https://aclanthology.org/2024.acl-long.662/) | [@QuincyQAQ](https://github.com/QuincyQAQ) | `main (c554a1a)` | Single-turn math RLOO sequence objective and on-policy FSDP recipe |
 
 ### Models ([`models/`](models/))
@@ -89,7 +90,7 @@ Each entry is self-contained inside `<category>/<project_name>/`:
 
 | Work | Paper / Upstream | Contributor | RLinf Version | Summary |
 |---|---|---|---|---|
-| *Open for contributions* | See [Issue #1943](https://github.com/RLinf/RLinf/issues/1943) | — | — | GPU-parallel simulators, manipulation/humanoid benchmarks, embodied & agentic RL envs |
+| [SO101PickCube](envs/mujoco_playground/) | [MuJoCo Playground](https://github.com/google-deepmind/mujoco_playground) | [@Andzy324](https://github.com/Andzy324) | `0.3.0` | State-based PPO with one RLinf worker on CPU or MuJoCo Warp |
 
 ### Real-World Robots ([`robots/`](robots/))
 
